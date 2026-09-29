@@ -277,5 +277,86 @@ export async function initSchema() {
     )
   `);
 
-  console.log('✅ Pharmigo schema initialized');
+  // --- Restaurant ERP Hybrid Cloud Tables ---
+  await query(`
+    CREATE TABLE IF NOT EXISTS restaurant_orders (
+      id serial PRIMARY KEY,
+      order_id text UNIQUE NOT NULL,
+      order_number text NOT NULL,
+      kot_number int,
+      order_type text DEFAULT 'dine_in',
+      table_id text,
+      table_number text,
+      room_number text,
+      customer_name text,
+      customer_phone text,
+      delivery_address text,
+      delivery_location_url text,
+      rider_id text,
+      rider_name text,
+      waiter_id text,
+      waiter_name text,
+      waiter_commission numeric DEFAULT 0,
+      items jsonb DEFAULT '[]'::jsonb,
+      subtotal numeric DEFAULT 0,
+      discount numeric DEFAULT 0,
+      tax_amount numeric DEFAULT 0,
+      service_charges numeric DEFAULT 0,
+      delivery_fee numeric DEFAULT 0,
+      total_amount numeric DEFAULT 0,
+      payment_method text DEFAULT 'cash',
+      payment_status text DEFAULT 'pending',
+      status text DEFAULT 'kot_printed',
+      timestamp timestamptz DEFAULT now(),
+      created_at timestamptz DEFAULT now()
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS restaurant_menu_items (
+      id text PRIMARY KEY,
+      name text NOT NULL,
+      name_urdu text,
+      category text,
+      price numeric DEFAULT 0,
+      cost_price numeric DEFAULT 0,
+      portion_type text,
+      half_price numeric,
+      full_price numeric,
+      spicy_level text,
+      prep_time_mins int DEFAULT 15,
+      calories int,
+      image text,
+      barcode text,
+      is_available bool DEFAULT true,
+      variants jsonb,
+      modifiers jsonb,
+      updated_at timestamptz DEFAULT now()
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS restaurant_tables (
+      id text PRIMARY KEY,
+      table_number text NOT NULL,
+      capacity int DEFAULT 4,
+      floor_id text,
+      status text DEFAULT 'vacant',
+      current_order_id text,
+      waiter_name text,
+      guest_count int,
+      updated_at timestamptz DEFAULT now()
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS restaurant_settings (
+      id serial PRIMARY KEY,
+      key text UNIQUE NOT NULL,
+      value jsonb,
+      updated_at timestamptz DEFAULT now()
+    )
+  `);
+
+  console.log('✅ Pharmigo & Restaurant schema initialized');
 }

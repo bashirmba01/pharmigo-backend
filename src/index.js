@@ -864,6 +864,166 @@ app.post('/api/lan-sync/reset', (req, res) => {
   res.json({ ok: true, reset: true });
 });
 
+// ─────────────────────────────────────────────────────────────
+// 12. RESTAURANT ERP HYBRID CLOUD & POSTGRESQL SYNC
+// ─────────────────────────────────────────────────────────────
+app.get('/api/restaurant/sync', async (req, res) => {
+  try {
+    const [ordersRes, menuRes, tablesRes, settingsRes] = await Promise.all([
+      query(`SELECT * FROM restaurant_orders ORDER BY id DESC LIMIT 500`),
+      query(`SELECT * FROM restaurant_menu_items WHERE is_available = true ORDER BY name ASC`),
+      query(`SELECT * FROM restaurant_tables ORDER BY table_number ASC`),
+      query(`SELECT * FROM restaurant_settings`),
+    ]);
+
+    res.json({
+      ok: true,
+      orders: ordersRes.rows.map(o => ({
+        id: o.order_id,
+        orderNumber: o.order_number,
+        kotNumber: o.kot_number,
+        orderType: o.order_type,
+        tableId: o.table_id,
+        tableNumber: o.table_number,
+        roomNumber: o.room_number,
+        customerName: o.customer_name,
+        customerPhone: o.customer_phone,
+        deliveryAddress: o.delivery_address,
+        deliveryLocationUrl: o.delivery_location_url,
+        riderId: o.rider_id,
+        riderName: o.rider_name,
+        waiterId: o.waiter_id,
+        waiterName: o.waiter_name,
+        waiterCommission: Number(o.waiter_commission) || 0,
+        items: o.items || [],
+        subtotal: Number(o.subtotal) || 0,
+        discount: Number(o.discount) || 0,
+        taxAmount: Number(o.tax_amount) || 0,
+        serviceCharges: Number(o.service_charges) || 0,
+        deliveryFee: Number(o.delivery_fee) || 0,
+        totalAmount: Number(o.total_amount) || 0,
+        paymentMethod: o.payment_method,
+        paymentStatus: o.payment_status,
+        status: o.status,
+        timestamp: o.timestamp,
+      })),
+      menu: menuRes.rows.map(m => ({
+        id: m.id,
+        name: m.name,
+        nameUrdu: m.name_urdu,
+        category: m.category,
+        price: Number(m.price) || 0,
+        costPrice: Number(m.cost_price) || 0,
+        portionType: m.portion_type,
+        halfPrice: m.half_price ? Number(m.half_price) : undefined,
+        fullPrice: m.full_price ? Number(m.full_price) : undefined,
+        spicyLevel: m.spicy_level,
+        prepTimeMins: m.prep_time_mins,
+        calories: m.calories,
+        image: m.image,
+        barcode: m.barcode,
+        isAvailable: m.is_available,
+        variants: m.variants,
+        modifiers: m.modifiers,
+      })),
+      tables: tablesRes.rows.map(t => ({
+        id: t.id,
+        tableNumber: t.table_number,
+        capacity: t.capacity,
+        floorId: t.floor_id,
+        status: t.status,
+        currentOrderId: t.current_order_id,
+        waiterName: t.waiter_name,
+        guestCount: t.guest_count,
+      })),
+      settings: settingsRes.rows.reduce((acc, row) => {
+        acc[row.key] = row.value;
+        return acc;
+      }, {}),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/restaurant/orders', async (req, res) => {
+  try {
+    const o = req.body;
+    if (!o.id || !o.orderNumber) {
+      return res.status(400).json({ error: 'order id and orderNumber required' });
+    }
+
+    await query(`
+      INSERT INTO restaurant_orders (
+        order_id, order_number, kot_number, order_type, table_id, table_number,
+        room_number, customer_name, customer_phone, delivery_address, delivery_location_url,
+        rider_id, rider_name, waiter_id, waiter_name, waiter_commission, items,
+        subtotal, discount, tax_amount, service_charges, delivery_fee, total_amount,
+        payment_method, payment_status, status, timestamp
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
+      ON CONFLICT (order_id) DO UPDATE SET
+        payment_status = EXCLUDED.payment_status,
+        payment_method = EXCLUDED.payment_method,
+        status = EXCLUDED.status,
+        delivery_location_url = EXCLUDED.delivery_location_url,
+        rider_id = EXCLUDED.rider_id,
+        rider_name = EXCLUDED.rider_name
+    `, [
+      o.id, o.orderNumber, o.kotNumber || null, o.orderType || 'dine_in',
+      o.tableId || null, o.tableNumber || null, o.roomNumber || null,
+      o.customerName || null, o.customerPhone || null, o.deliveryAddress || null,
+      o.deliveryLocationUrl || null, o.riderId || null, o.riderName || null,
+      o.waiterId || null, o.waiterName || null, Number(o.waiterCommission) || 0,
+      JSON.stringify(o.items || []), Number(o.subtotal) || 0, Number(o.discount) || 0,
+      Number(o.taxAmount) || 0, Number(o.serviceCharges) || 0, Number(o.deliveryFee) || 0,
+      Number(o.totalAmount) || 0, o.paymentMethod || 'cash', o.paymentStatus || 'pending',
+      o.status || 'kot_printed', o.timestamp || new Date().toISOString()
+    ]);
+
+    res.json({ ok: true, saved: o.id });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/restaurant/sync-batch', async (req, res) => {
+  try {
+    const { orders = [] } = req.body;
+    let savedOrders = 0;
+
+    for (const o of orders) {
+      if (!o.id || !o.orderNumber) continue;
+      await query(`
+        INSERT INTO restaurant_orders (
+          order_id, order_number, kot_number, order_type, table_id, table_number,
+          room_number, customer_name, customer_phone, delivery_address, delivery_location_url,
+          rider_id, rider_name, waiter_id, waiter_name, waiter_commission, items,
+          subtotal, discount, tax_amount, service_charges, delivery_fee, total_amount,
+          payment_method, payment_status, status, timestamp
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
+        ON CONFLICT (order_id) DO NOTHING
+      `, [
+        o.id, o.orderNumber, o.kotNumber || null, o.orderType || 'dine_in',
+        o.tableId || null, o.tableNumber || null, o.roomNumber || null,
+        o.customerName || null, o.customerPhone || null, o.deliveryAddress || null,
+        o.deliveryLocationUrl || null, o.riderId || null, o.riderName || null,
+        o.waiterId || null, o.waiterName || null, Number(o.waiterCommission) || 0,
+        JSON.stringify(o.items || []), Number(o.subtotal) || 0, Number(o.discount) || 0,
+        Number(o.taxAmount) || 0, Number(o.serviceCharges) || 0, Number(o.deliveryFee) || 0,
+        Number(o.totalAmount) || 0, o.paymentMethod || 'cash', o.paymentStatus || 'pending',
+        o.status || 'kot_printed', o.timestamp || new Date().toISOString()
+      ]);
+      savedOrders++;
+    }
+
+    res.json({ ok: true, synced: { orders: savedOrders } });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Start Server
 async function start() {
   await initSchema();
