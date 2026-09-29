@@ -63,8 +63,9 @@ function authenticateToken(req, res, next) {
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
-    system: 'Pharmigo Smart Pharmacy ERP — Cloud & Local Backend',
-    version: '2.5.0',
+    system: 'MBA Soft Hub Master Multi-Tenant ERP Cloud',
+    version: '3.0.0',
+    modules: ['pharmigo', 'restaurant', 'school', 'shopigo'],
     timestamp: new Date().toISOString(),
     uptime: Math.round(process.uptime()),
     database: 'PostgreSQL Active',
@@ -1019,6 +1020,194 @@ app.post('/api/restaurant/sync-batch', async (req, res) => {
     }
 
     res.json({ ok: true, synced: { orders: savedOrders } });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
+// 14. SCHOOL & MADRASA ERP CLOUD SYNC APIS
+// ─────────────────────────────────────────────────────────────
+app.get('/api/school/sync', async (req, res) => {
+  try {
+    const tenantId = req.query.tenant_id || 'default_school';
+    const [studentsRes, teachersRes, classesRes, feesRes, settingsRes] = await Promise.all([
+      query(`SELECT * FROM school_students WHERE tenant_id = $1 ORDER BY roll_number ASC LIMIT 1000`, [tenantId]),
+      query(`SELECT * FROM school_teachers WHERE tenant_id = $1 ORDER BY name ASC`, [tenantId]),
+      query(`SELECT * FROM school_classes WHERE tenant_id = $1 ORDER BY name ASC`, [tenantId]),
+      query(`SELECT * FROM school_fees WHERE tenant_id = $1 ORDER BY id DESC LIMIT 500`, [tenantId]),
+      query(`SELECT * FROM school_settings WHERE tenant_id = $1`, [tenantId]),
+    ]);
+
+    res.json({
+      ok: true,
+      tenantId,
+      students: studentsRes.rows,
+      teachers: teachersRes.rows,
+      classes: classesRes.rows,
+      fees: feesRes.rows,
+      settings: settingsRes.rows.reduce((acc, row) => {
+        acc[row.key] = row.value;
+        return acc;
+      }, {}),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/school/sync-batch', async (req, res) => {
+  try {
+    const { tenant_id = 'default_school', students = [], fees = [], settings } = req.body;
+    let savedStudents = 0;
+    let savedFees = 0;
+
+    for (const s of students) {
+      if (!s.id || !s.name) continue;
+      await query(`
+        INSERT INTO school_students (id, tenant_id, roll_number, name, father_name, class_id, class_name, phone, status, data, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, now())
+        ON CONFLICT (id) DO UPDATE SET
+          roll_number = EXCLUDED.roll_number,
+          name = EXCLUDED.name,
+          father_name = EXCLUDED.father_name,
+          class_id = EXCLUDED.class_id,
+          class_name = EXCLUDED.class_name,
+          phone = EXCLUDED.phone,
+          status = EXCLUDED.status,
+          data = EXCLUDED.data,
+          updated_at = now()
+      `, [
+        s.id, tenant_id, s.rollNumber || s.roll_number || null, s.name,
+        s.fatherName || s.father_name || null, s.classId || s.class_id || null,
+        s.className || s.class_name || null, s.phone || null, s.status || 'Active',
+        JSON.stringify(s)
+      ]);
+      savedStudents++;
+    }
+
+    for (const f of fees) {
+      if (!f.id) continue;
+      await query(`
+        INSERT INTO school_fees (id, tenant_id, student_id, student_name, amount, amount_paid, status, period_month, period_year, data, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, now())
+        ON CONFLICT (id) DO UPDATE SET
+          amount = EXCLUDED.amount,
+          amount_paid = EXCLUDED.amount_paid,
+          status = EXCLUDED.status,
+          period_month = EXCLUDED.period_month,
+          period_year = EXCLUDED.period_year,
+          data = EXCLUDED.data,
+          updated_at = now()
+      `, [
+        f.id, tenant_id, f.studentId || f.student_id || null, f.studentName || f.student_name || null,
+        Number(f.amount) || 0, Number(f.amountPaid || f.amount_paid) || 0, f.status || 'Unpaid',
+        Number(f.periodMonth || f.period_month) || null, Number(f.periodYear || f.period_year) || null,
+        JSON.stringify(f)
+      ]);
+      savedFees++;
+    }
+
+    if (settings && typeof settings === 'object') {
+      for (const [k, v] of Object.entries(settings)) {
+        await query(`
+          INSERT INTO school_settings (tenant_id, key, value, updated_at)
+          VALUES ($1, $2, $3::jsonb, now())
+          ON CONFLICT (tenant_id, key) DO UPDATE SET
+            value = EXCLUDED.value,
+            updated_at = now()
+        `, [tenant_id, k, JSON.stringify(v)]);
+      }
+    }
+
+    res.json({ ok: true, synced: { students: savedStudents, fees: savedFees } });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
+// 15. SHOPPIGO RETAIL & ENTERPRISE CLOUD SYNC APIS
+// ─────────────────────────────────────────────────────────────
+app.get('/api/shopigo/sync', async (req, res) => {
+  try {
+    const tenantId = req.query.tenant_id || 'default_shop';
+    const [productsRes, customersRes, salesRes, settingsRes] = await Promise.all([
+      query(`SELECT * FROM shopigo_products WHERE tenant_id = $1 AND is_active = true ORDER BY name ASC LIMIT 1000`, [tenantId]),
+      query(`SELECT * FROM shopigo_customers WHERE tenant_id = $1 ORDER BY name ASC LIMIT 500`, [tenantId]),
+      query(`SELECT * FROM shopigo_sales WHERE tenant_id = $1 ORDER BY id DESC LIMIT 200`, [tenantId]),
+      query(`SELECT * FROM shopigo_settings WHERE tenant_id = $1`, [tenantId]),
+    ]);
+
+    res.json({
+      ok: true,
+      tenantId,
+      server_time: new Date().toISOString(),
+      products: productsRes.rows,
+      customers: customersRes.rows,
+      sales: salesRes.rows,
+      settings: settingsRes.rows.reduce((acc, row) => {
+        acc[row.key] = row.value;
+        return acc;
+      }, {}),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/shopigo/sync-batch', async (req, res) => {
+  try {
+    const { tenant_id = 'default_shop', sales = [], products = [] } = req.body;
+    let savedSales = 0;
+    let savedProducts = 0;
+
+    for (const s of sales) {
+      const clientUuid = s.client_uuid || s.clientUuid || s.id;
+      if (!clientUuid) continue;
+
+      await query(`
+        INSERT INTO shopigo_sales (
+          tenant_id, client_uuid, invoice_no, customer_id, customer_name,
+          items, subtotal, discount, tax, total, payment_method, status, created_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12, $13)
+        ON CONFLICT (client_uuid) DO NOTHING
+      `, [
+        tenant_id, clientUuid, s.invoice_no || s.invoiceNo || null,
+        s.customer_id || s.customerId || null, s.customer_name || s.customerName || null,
+        JSON.stringify(s.items || []), Number(s.subtotal) || 0, Number(s.discount) || 0,
+        Number(s.tax) || 0, Number(s.total) || 0, s.payment_method || s.paymentMethod || 'cash',
+        s.status || 'completed', s.created_at || new Date().toISOString()
+      ]);
+      savedSales++;
+    }
+
+    for (const p of products) {
+      if (!p.id || !p.name) continue;
+      await query(`
+        INSERT INTO shopigo_products (id, tenant_id, name, category, barcode, cost_price, sale_price, stock_qty, min_stock, is_active, data, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, now())
+        ON CONFLICT (id) DO UPDATE SET
+          name = EXCLUDED.name,
+          category = EXCLUDED.category,
+          barcode = EXCLUDED.barcode,
+          cost_price = EXCLUDED.cost_price,
+          sale_price = EXCLUDED.sale_price,
+          stock_qty = EXCLUDED.stock_qty,
+          is_active = EXCLUDED.is_active,
+          data = EXCLUDED.data,
+          updated_at = now()
+      `, [
+        p.id, tenant_id, p.name, p.category || null, p.barcode || null,
+        Number(p.costPrice || p.cost_price) || 0, Number(p.salePrice || p.sale_price) || 0,
+        Number(p.stockQty || p.stock_qty) || 0, Number(p.minStock || p.min_stock) || 5,
+        p.isActive !== undefined ? p.isActive : true, JSON.stringify(p)
+      ]);
+      savedProducts++;
+    }
+
+    res.json({ ok: true, synced: { sales: savedSales, products: savedProducts } });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

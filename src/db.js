@@ -358,5 +358,158 @@ export async function initSchema() {
     )
   `);
 
-  console.log('✅ Pharmigo & Restaurant schema initialized');
+  // --- School & Madrasa ERP Hybrid Tables ---
+  await query(`
+    CREATE TABLE IF NOT EXISTS school_students (
+      id text PRIMARY KEY,
+      tenant_id text DEFAULT 'default_school',
+      roll_number text,
+      name text NOT NULL,
+      father_name text,
+      class_id text,
+      class_name text,
+      phone text,
+      status text DEFAULT 'Active',
+      data jsonb DEFAULT '{}'::jsonb,
+      updated_at timestamptz DEFAULT now()
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS school_teachers (
+      id text PRIMARY KEY,
+      tenant_id text DEFAULT 'default_school',
+      name text NOT NULL,
+      phone text,
+      subject text,
+      salary numeric DEFAULT 0,
+      data jsonb DEFAULT '{}'::jsonb,
+      updated_at timestamptz DEFAULT now()
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS school_classes (
+      id text PRIMARY KEY,
+      tenant_id text DEFAULT 'default_school',
+      name text NOT NULL,
+      section text,
+      monthly_fee numeric DEFAULT 0,
+      data jsonb DEFAULT '{}'::jsonb,
+      updated_at timestamptz DEFAULT now()
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS school_fees (
+      id text PRIMARY KEY,
+      tenant_id text DEFAULT 'default_school',
+      student_id text,
+      student_name text,
+      amount numeric DEFAULT 0,
+      amount_paid numeric DEFAULT 0,
+      status text DEFAULT 'Unpaid',
+      period_month int,
+      period_year int,
+      data jsonb DEFAULT '{}'::jsonb,
+      updated_at timestamptz DEFAULT now()
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS school_attendance (
+      id serial PRIMARY KEY,
+      tenant_id text DEFAULT 'default_school',
+      date date NOT NULL,
+      records jsonb DEFAULT '[]'::jsonb,
+      updated_at timestamptz DEFAULT now(),
+      UNIQUE(tenant_id, date)
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS school_transactions (
+      id text PRIMARY KEY,
+      tenant_id text DEFAULT 'default_school',
+      type text,
+      category text,
+      amount numeric DEFAULT 0,
+      description text,
+      date date DEFAULT CURRENT_DATE,
+      created_at timestamptz DEFAULT now()
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS school_settings (
+      id serial PRIMARY KEY,
+      tenant_id text DEFAULT 'default_school',
+      key text NOT NULL,
+      value jsonb,
+      updated_at timestamptz DEFAULT now(),
+      UNIQUE(tenant_id, key)
+    )
+  `);
+
+  // --- Shoppigo Retail & Enterprise Hybrid Tables ---
+  await query(`
+    CREATE TABLE IF NOT EXISTS shopigo_products (
+      id text PRIMARY KEY,
+      tenant_id text DEFAULT 'default_shop',
+      name text NOT NULL,
+      category text,
+      barcode text,
+      cost_price numeric DEFAULT 0,
+      sale_price numeric DEFAULT 0,
+      stock_qty numeric DEFAULT 0,
+      min_stock numeric DEFAULT 5,
+      is_active bool DEFAULT true,
+      data jsonb DEFAULT '{}'::jsonb,
+      updated_at timestamptz DEFAULT now()
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS shopigo_customers (
+      id text PRIMARY KEY,
+      tenant_id text DEFAULT 'default_shop',
+      name text NOT NULL,
+      phone text,
+      balance numeric DEFAULT 0,
+      data jsonb DEFAULT '{}'::jsonb,
+      updated_at timestamptz DEFAULT now()
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS shopigo_sales (
+      id serial PRIMARY KEY,
+      tenant_id text DEFAULT 'default_shop',
+      client_uuid text UNIQUE NOT NULL,
+      invoice_no text,
+      customer_id text,
+      customer_name text,
+      items jsonb DEFAULT '[]'::jsonb,
+      subtotal numeric DEFAULT 0,
+      discount numeric DEFAULT 0,
+      tax numeric DEFAULT 0,
+      total numeric DEFAULT 0,
+      payment_method text DEFAULT 'cash',
+      status text DEFAULT 'completed',
+      created_at timestamptz DEFAULT now()
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS shopigo_settings (
+      id serial PRIMARY KEY,
+      tenant_id text DEFAULT 'default_shop',
+      key text NOT NULL,
+      value jsonb,
+      updated_at timestamptz DEFAULT now(),
+      UNIQUE(tenant_id, key)
+    )
+  `);
+
+  console.log('✅ Master Schema Initialized: Pharmigo, Restaurant, School & Shoppigo Active');
 }
