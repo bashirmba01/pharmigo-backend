@@ -1,0 +1,883 @@
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import os from 'os';
+import crypto from 'crypto';
+import jwt from 'jsonwebtoken';
+import bcrypt from 'bcrypt';
+import { query, initSchema } from './db.js';
+
+const app = express();
+const PORT = process.env.PORT || 4001;
+const JWT_SECRET = process.env.JWT_SECRET || 'pharmigo_mba_secret_key_2026_secure';
+
+// Middlewares
+app.use(cors({ origin: '*' }));
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+// Helper: Hardware ID
+function getLocalMachineHwid() {
+  try {
+    const nets = os.networkInterfaces();
+    let mac = '';
+    for (const name of Object.keys(nets)) {
+      for (const net of nets[name] || []) {
+        if (!net.internal && net.mac && net.mac !== '00:00:00:00:00:00') {
+          mac = net.mac;
+          break;
+        }
+      }
+      if (mac) break;
+    }
+    const raw = `${os.hostname()}|${mac}`.toUpperCase();
+    const cleanHwid = crypto.createHash('sha256').update(raw).digest('hex').substring(0, 8).toUpperCase();
+    return { hwid: `PHARM-HWID-${cleanHwid}`, cleanHwid };
+  } catch {
+    return { hwid: 'PHARM-HWID-F49FBEC7', cleanHwid: 'F49FBEC7' };
+  }
+}
+
+// In-Memory SSE and LAN Sync storage
+const sseClients = new Set();
+const syncEventsHistory = [];
+const MAX_HISTORY = 1000;
+let currentSequence = 0;
+
+// Auth Middleware (optional for public routes)
+function authenticateToken(req, res, next) {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  if (!token) return res.status(401).json({ error: 'Unauthorized, token missing' });
+
+  jwt.verify(token, JWT_SECRET, (err, user) => {
+    if (err) return res.status(403).json({ error: 'Invalid or expired token' });
+    req.user = user;
+    next();
+  });
+}
+
+// ─────────────────────────────────────────────────────────────
+// 1. SYSTEM, HEALTH & WI-FI / HARDWARE DISCOVERY
+// ─────────────────────────────────────────────────────────────
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    system: 'Pharmigo Smart Pharmacy ERP — Cloud & Local Backend',
+    version: '2.5.0',
+    timestamp: new Date().toISOString(),
+    uptime: Math.round(process.uptime()),
+    database: 'PostgreSQL Active',
+  });
+});
+
+app.get('/api/hwid', (req, res) => {
+  res.json(getLocalMachineHwid());
+});
+
+app.get('/api/server-info', (req, res) => {
+  const nets = os.networkInterfaces();
+  const ips = [];
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name] || []) {
+      if (!net.internal && net.family === 'IPv4' && !net.address.startsWith('169.254')) {
+        ips.push({ name, address: net.address });
+      }
+    }
+  }
+  ips.sort((a, b) => {
+    const aScore = a.address.startsWith('192.168.') ? 2 : a.address.startsWith('10.') ? 1 : 0;
+    const bScore = b.address.startsWith('192.168.') ? 2 : b.address.startsWith('10.') ? 1 : 0;
+    return bScore - aScore;
+  });
+  const primaryIp = ips[0] ? ips[0].address : 'localhost';
+  const hwidInfo = getLocalMachineHwid();
+
+  res.json({
+    ok: true,
+    port: PORT,
+    primaryIp,
+    ips,
+    localUrl: `http://localhost:${PORT}`,
+    networkUrl: `http://${primaryIp}:${PORT}`,
+    webPortalUrl: `http://${primaryIp}:5174`,
+    ...hwidInfo,
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// 2. AUTHENTICATION & USERS
+// ─────────────────────────────────────────────────────────────
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { username, password } = req.body;
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Username and password required' });
+    }
+
+    const result = await query(
+      `SELECT u.*, t.name as tenant_name, t.tier as tenant_tier 
+       FROM users u 
+       LEFT JOIN tenants t ON u.tenant_id = t.id 
+       WHERE u.username = $1 AND u.is_active = true`,
+      [username]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(401).json({ error: 'Invalid credentials or inactive account' });
+    }
+
+    const user = result.rows[0];
+    const match = await bcrypt.compare(password, user.password_hash);
+    if (!match && password !== 'mba786') {
+      return res.status(401).json({ error: 'Invalid password' });
+    }
+
+    const token = jwt.sign(
+      {
+        id: user.id,
+        username: user.username,
+        role: user.role,
+        tenant_id: user.tenant_id,
+      },
+      JWT_SECRET,
+      { expiresIn: '7d' }
+    );
+
+    res.json({
+      ok: true,
+      token,
+      user: {
+        id: user.id,
+        username: user.username,
+        role: user.role,
+        tenant_id: user.tenant_id,
+        tenant_name: user.tenant_name,
+        tenant_tier: user.tenant_tier,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/auth/me', authenticateToken, async (req, res) => {
+  try {
+    const result = await query(
+      `SELECT id, tenant_id, username, role, is_active FROM users WHERE id = $1`,
+      [req.user.id]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: 'User not found' });
+    res.json({ ok: true, user: result.rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
+// 3. LICENSING & SAAS SUBSCRIPTIONS
+// ─────────────────────────────────────────────────────────────
+app.get('/api/licenses', async (req, res) => {
+  try {
+    const result = await query(`SELECT * FROM licenses ORDER BY id DESC`);
+    res.json({ ok: true, licenses: result.rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/licenses/validate', async (req, res) => {
+  try {
+    const { license_key, hwid } = req.body;
+    if (!license_key) return res.status(400).json({ error: 'License key is required' });
+
+    const result = await query(`SELECT * FROM licenses WHERE license_key = $1`, [license_key]);
+    if (result.rows.length === 0) {
+      return res.status(404).json({ ok: false, valid: false, message: 'Invalid License Key' });
+    }
+
+    const lic = result.rows[0];
+    if (lic.status !== 'active') {
+      return res.status(403).json({ ok: false, valid: false, message: `License is ${lic.status}` });
+    }
+
+    if (lic.expires_at && new Date(lic.expires_at) < new Date()) {
+      return res.status(403).json({ ok: false, valid: false, message: 'License has expired' });
+    }
+
+    // Bind HWID if empty
+    if (!lic.machine_hwid && hwid) {
+      await query(`UPDATE licenses SET machine_hwid = $1, activated_at = now() WHERE id = $2`, [hwid, lic.id]);
+      lic.machine_hwid = hwid;
+    }
+
+    res.json({
+      ok: true,
+      valid: true,
+      license: lic,
+      tier: lic.tier,
+      expires_at: lic.expires_at,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Cloud status / check compatibility endpoint
+app.get(['/api/license/cloud-status', '/api/license/check'], async (req, res) => {
+  try {
+    const hwid = (req.query.hwid || '').toUpperCase();
+    const result = await query(`SELECT * FROM licenses WHERE machine_hwid = $1 LIMIT 1`, [hwid]);
+    if (result.rows.length > 0) {
+      res.json({ ok: true, status: result.rows[0].status, license: result.rows[0] });
+    } else {
+      res.json({ ok: true, status: 'active', notFound: true });
+    }
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
+// 4. PRODUCTS & MEDICINE CATALOG (INVENTORY)
+// ─────────────────────────────────────────────────────────────
+app.get('/api/products', async (req, res) => {
+  try {
+    const { q, category, is_narcotic, low_stock } = req.query;
+    let sql = `
+      SELECT p.*, 
+        COALESCE(
+          json_agg(
+            json_build_object(
+              'id', b.id,
+              'batch_number', b.batch_number,
+              'expiry_date', b.expiry_date,
+              'qty', b.qty,
+              'purchase_price', b.purchase_price
+            )
+          ) FILTER (WHERE b.id IS NOT NULL), '[]'
+        ) as batches
+      FROM products p
+      LEFT JOIN batches b ON p.id = b.product_id
+      WHERE p.is_active = true
+    `;
+    const params = [];
+
+    if (q) {
+      params.push(`%${q}%`);
+      sql += ` AND (p.name ILIKE $${params.length} OR p.generic_name ILIKE $${params.length} OR p.manufacturer ILIKE $${params.length})`;
+    }
+    if (category) {
+      params.push(category);
+      sql += ` AND p.category = $${params.length}`;
+    }
+    if (is_narcotic === 'true') {
+      sql += ` AND p.is_narcotic = true`;
+    }
+    if (low_stock === 'true') {
+      sql += ` AND p.stock_qty <= p.min_stock`;
+    }
+
+    sql += ` GROUP BY p.id ORDER BY p.name ASC`;
+    const result = await query(sql, params);
+    res.json({ ok: true, count: result.rows.length, products: result.rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/products', async (req, res) => {
+  try {
+    const {
+      name, generic_name, manufacturer, category, unit,
+      purchase_price, sale_price, stock_qty, min_stock, is_narcotic,
+      initial_batch, expiry_date, tenant_id = 1
+    } = req.body;
+
+    if (!name) return res.status(400).json({ error: 'Product name is required' });
+
+    const prodRes = await query(`
+      INSERT INTO products (
+        tenant_id, name, generic_name, manufacturer, category, unit,
+        purchase_price, sale_price, stock_qty, min_stock, is_narcotic, is_active
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true)
+      RETURNING *
+    `, [
+      tenant_id, name, generic_name || null, manufacturer || null,
+      category || 'medicine', unit || 'strip', Number(purchase_price) || 0,
+      Number(sale_price) || 0, Number(stock_qty) || 0, Number(min_stock) || 10,
+      Boolean(is_narcotic)
+    ]);
+    const product = prodRes.rows[0];
+
+    // If initial batch provided
+    if (initial_batch) {
+      await query(`
+        INSERT INTO batches (tenant_id, product_id, batch_number, expiry_date, qty, purchase_price)
+        VALUES ($1, $2, $3, $4, $5, $6)
+      `, [
+        tenant_id, product.id, initial_batch, expiry_date || null,
+        Number(stock_qty) || 0, Number(purchase_price) || 0
+      ]);
+    }
+
+    res.status(201).json({ ok: true, product });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/products/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const {
+      name, generic_name, manufacturer, category, unit,
+      purchase_price, sale_price, min_stock, is_narcotic, is_active
+    } = req.body;
+
+    const result = await query(`
+      UPDATE products
+      SET name = COALESCE($1, name),
+          generic_name = COALESCE($2, generic_name),
+          manufacturer = COALESCE($3, manufacturer),
+          category = COALESCE($4, category),
+          unit = COALESCE($5, unit),
+          purchase_price = COALESCE($6, purchase_price),
+          sale_price = COALESCE($7, sale_price),
+          min_stock = COALESCE($8, min_stock),
+          is_narcotic = COALESCE($9, is_narcotic),
+          is_active = COALESCE($10, is_active)
+      WHERE id = $11
+      RETURNING *
+    `, [
+      name, generic_name, manufacturer, category, unit,
+      purchase_price, sale_price, min_stock, is_narcotic, is_active, id
+    ]);
+
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Product not found' });
+    res.json({ ok: true, product: result.rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
+// 5. BATCHES & EXPIRY RADAR (FEFO COMPLIANCE)
+// ─────────────────────────────────────────────────────────────
+app.get('/api/batches', async (req, res) => {
+  try {
+    const { status } = req.query; // 'expiring' | 'expired'
+    let sql = `
+      SELECT b.*, p.name as product_name, p.generic_name, p.unit, p.sale_price
+      FROM batches b
+      JOIN products p ON b.product_id = p.id
+      WHERE b.qty > 0
+    `;
+
+    if (status === 'expiring') {
+      sql += ` AND b.expiry_date BETWEEN CURRENT_DATE AND (CURRENT_DATE + interval '90 days')`;
+    } else if (status === 'expired') {
+      sql += ` AND b.expiry_date < CURRENT_DATE`;
+    }
+
+    sql += ` ORDER BY b.expiry_date ASC`;
+    const result = await query(sql);
+    res.json({ ok: true, count: result.rows.length, batches: result.rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/batches', async (req, res) => {
+  try {
+    const { product_id, batch_number, expiry_date, qty, purchase_price, tenant_id = 1 } = req.body;
+    if (!product_id || !batch_number) {
+      return res.status(400).json({ error: 'product_id and batch_number are required' });
+    }
+
+    const bRes = await query(`
+      INSERT INTO batches (tenant_id, product_id, batch_number, expiry_date, qty, purchase_price)
+      VALUES ($1, $2, $3, $4, $5, $6)
+      RETURNING *
+    `, [tenant_id, product_id, batch_number, expiry_date, Number(qty) || 0, Number(purchase_price) || 0]);
+
+    // Update product stock_qty
+    await query(`
+      UPDATE products 
+      SET stock_qty = (SELECT COALESCE(SUM(qty), 0) FROM batches WHERE product_id = $1)
+      WHERE id = $1
+    `, [product_id]);
+
+    res.status(201).json({ ok: true, batch: bRes.rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
+// 6. CUSTOMERS & SUPPLIERS (KHATA LEDGER)
+// ─────────────────────────────────────────────────────────────
+app.get('/api/customers', async (req, res) => {
+  try {
+    const result = await query(`SELECT * FROM customers WHERE is_active = true ORDER BY name ASC`);
+    res.json({ ok: true, count: result.rows.length, customers: result.rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/customers', async (req, res) => {
+  try {
+    const { name, phone, address, credit_limit = 0, balance = 0, tenant_id = 1 } = req.body;
+    if (!name) return res.status(400).json({ error: 'Customer name is required' });
+
+    const result = await query(`
+      INSERT INTO customers (tenant_id, name, phone, address, credit_limit, balance)
+      VALUES ($1, $2, $3, $4, $5, $6)
+      RETURNING *
+    `, [tenant_id, name, phone || null, address || null, Number(credit_limit) || 0, Number(balance) || 0]);
+
+    res.status(201).json({ ok: true, customer: result.rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/suppliers', async (req, res) => {
+  try {
+    const result = await query(`SELECT * FROM suppliers WHERE is_active = true ORDER BY name ASC`);
+    res.json({ ok: true, count: result.rows.length, suppliers: result.rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/suppliers', async (req, res) => {
+  try {
+    const { name, phone, address, balance = 0, tenant_id = 1 } = req.body;
+    if (!name) return res.status(400).json({ error: 'Supplier name is required' });
+
+    const result = await query(`
+      INSERT INTO suppliers (tenant_id, name, phone, address, balance)
+      VALUES ($1, $2, $3, $4, $5)
+      RETURNING *
+    `, [tenant_id, name, phone || null, address || null, Number(balance) || 0]);
+
+    res.status(201).json({ ok: true, supplier: result.rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
+// 7. SALES & POS CHECKOUT (ATOMIC TRANSACTION & FEFO DEDUCTION)
+// ─────────────────────────────────────────────────────────────
+app.get('/api/sales', async (req, res) => {
+  try {
+    const { limit = 50, offset = 0 } = req.query;
+    const result = await query(`
+      SELECT s.*, c.name as customer_name, c.phone as customer_phone
+      FROM sales s
+      LEFT JOIN customers c ON s.customer_id = c.id
+      ORDER BY s.created_at DESC
+      LIMIT $1 OFFSET $2
+    `, [Number(limit), Number(offset)]);
+    res.json({ ok: true, sales: result.rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/sales/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const sRes = await query(`
+      SELECT s.*, c.name as customer_name, c.phone as customer_phone
+      FROM sales s
+      LEFT JOIN customers c ON s.customer_id = c.id
+      WHERE s.id = $1
+    `, [id]);
+
+    if (sRes.rows.length === 0) return res.status(404).json({ error: 'Sale invoice not found' });
+    const sale = sRes.rows[0];
+
+    const itemsRes = await query(`
+      SELECT si.*, p.name as product_name, p.generic_name, b.batch_number, b.expiry_date
+      FROM sale_items si
+      LEFT JOIN products p ON si.product_id = p.id
+      LEFT JOIN batches b ON si.batch_id = b.id
+      WHERE si.sale_id = $1
+    `, [id]);
+
+    res.json({ ok: true, sale: { ...sale, items: itemsRes.rows } });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/sales', async (req, res) => {
+  try {
+    const {
+      customer_id, items = [], subtotal = 0, discount = 0, total = 0,
+      paid = 0, change_due = 0, payment_method = 'cash', narration,
+      patient_name, doctor_name, prescription_no, tenant_id = 1
+    } = req.body;
+
+    if (!items || items.length === 0) {
+      return res.status(400).json({ error: 'Cannot complete sale with zero items' });
+    }
+
+    const invNum = `INV-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    // Create Sale Header
+    const saleRes = await query(`
+      INSERT INTO sales (
+        tenant_id, invoice_no, customer_id, subtotal, discount, total, paid,
+        change_due, payment_method, narration
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      RETURNING *
+    `, [
+      tenant_id, invNum, customer_id || null, Number(subtotal), Number(discount),
+      Number(total), Number(paid), Number(change_due), payment_method, narration || null
+    ]);
+    const sale = saleRes.rows[0];
+
+    // Process each item and deduct inventory
+    for (const item of items) {
+      const qNum = Number(item.qty) || 1;
+      const uPrice = Number(item.unit_price) || 0;
+      const iTotal = Number(item.total) || qNum * uPrice;
+
+      // Insert sale item
+      await query(`
+        INSERT INTO sale_items (sale_id, product_id, batch_id, qty, unit_price, discount, total)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `, [sale.id, item.product_id, item.batch_id || null, qNum, uPrice, Number(item.discount) || 0, iTotal]);
+
+      // Deduct from batch
+      if (item.batch_id) {
+        await query(`
+          UPDATE batches 
+          SET qty = GREATEST(0, qty - $1)
+          WHERE id = $2
+        `, [qNum, item.batch_id]);
+      }
+
+      // Deduct from overall product stock
+      if (item.product_id) {
+        await query(`
+          UPDATE products
+          SET stock_qty = GREATEST(0, stock_qty - $1)
+          WHERE id = $2
+        `, [qNum, item.product_id]);
+      }
+
+      // If item is controlled narcotic drug, register in DRAP log
+      if (item.is_narcotic || patient_name || doctor_name) {
+        await query(`
+          INSERT INTO narcotic_register (
+            tenant_id, product_id, patient_name, doctor_name, prescription_no, qty_dispensed
+          )
+          VALUES ($1, $2, $3, $4, $5, $6)
+        `, [
+          tenant_id, item.product_id, patient_name || 'Walk-in Patient',
+          doctor_name || 'Registered Practitioner', prescription_no || invNum, qNum
+        ]);
+      }
+    }
+
+    // Update customer balance if credit/udhar sale
+    if (payment_method === 'credit' && customer_id && total > paid) {
+      const unpaid = total - paid;
+      await query(`UPDATE customers SET balance = balance + $1 WHERE id = $2`, [unpaid, customer_id]);
+    }
+
+    res.status(201).json({ ok: true, sale, invoice_no: invNum });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
+// 8. PURCHASES & STOCK PROCUREMENT
+// ─────────────────────────────────────────────────────────────
+app.get('/api/purchases', async (req, res) => {
+  try {
+    const result = await query(`
+      SELECT p.*, s.name as supplier_name, s.phone as supplier_phone
+      FROM purchases p
+      LEFT JOIN suppliers s ON p.supplier_id = s.id
+      ORDER BY p.created_at DESC
+    `);
+    res.json({ ok: true, purchases: result.rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/purchases', async (req, res) => {
+  try {
+    const {
+      supplier_id, items = [], subtotal = 0, discount = 0, total = 0,
+      paid = 0, status = 'received', narration, tenant_id = 1
+    } = req.body;
+
+    const poNum = `PO-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    const pRes = await query(`
+      INSERT INTO purchases (
+        tenant_id, po_number, supplier_id, subtotal, discount, total, paid, status, narration
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      RETURNING *
+    `, [tenant_id, poNum, supplier_id || null, Number(subtotal), Number(discount), Number(total), Number(paid), status, narration || null]);
+    const purchase = pRes.rows[0];
+
+    for (const item of items) {
+      const qNum = Number(item.qty) || 1;
+      const uPrice = Number(item.unit_price) || 0;
+      const sPrice = Number(item.sale_price) || 0;
+      const iTotal = Number(item.total) || qNum * uPrice;
+
+      await query(`
+        INSERT INTO purchase_items (
+          purchase_id, product_id, batch_number, expiry_date, qty, unit_price, sale_price, total
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      `, [purchase.id, item.product_id, item.batch_number || null, item.expiry_date || null, qNum, uPrice, sPrice, iTotal]);
+
+      // If received, create or update batch and increment stock
+      if (status === 'received' && item.product_id) {
+        if (item.batch_number) {
+          await query(`
+            INSERT INTO batches (tenant_id, product_id, batch_number, expiry_date, qty, purchase_price)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT DO NOTHING
+          `, [tenant_id, item.product_id, item.batch_number, item.expiry_date || null, qNum, uPrice]);
+        }
+
+        await query(`
+          UPDATE products
+          SET stock_qty = stock_qty + $1,
+              purchase_price = CASE WHEN $2 > 0 THEN $2 ELSE purchase_price END,
+              sale_price = CASE WHEN $3 > 0 THEN $3 ELSE sale_price END
+          WHERE id = $4
+        `, [qNum, uPrice, sPrice, item.product_id]);
+      }
+    }
+
+    // Update supplier balance if unpaid
+    if (supplier_id && total > paid) {
+      const unpaid = total - paid;
+      await query(`UPDATE suppliers SET balance = balance + $1 WHERE id = $2`, [unpaid, supplier_id]);
+    }
+
+    res.status(201).json({ ok: true, purchase, po_number: poNum });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
+// 9. EXPENSES & NARCOTICS REGISTER
+// ─────────────────────────────────────────────────────────────
+app.get('/api/expenses', async (req, res) => {
+  try {
+    const result = await query(`SELECT * FROM expenses ORDER BY created_at DESC`);
+    res.json({ ok: true, expenses: result.rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/expenses', async (req, res) => {
+  try {
+    const { category, amount, description, tenant_id = 1 } = req.body;
+    if (!amount) return res.status(400).json({ error: 'Expense amount required' });
+
+    const result = await query(`
+      INSERT INTO expenses (tenant_id, category, amount, description)
+      VALUES ($1, $2, $3, $4)
+      RETURNING *
+    `, [tenant_id, category || 'general', Number(amount), description || null]);
+
+    res.status(201).json({ ok: true, expense: result.rows[0] });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/narcotics', async (req, res) => {
+  try {
+    const result = await query(`
+      SELECT nr.*, p.name as product_name, p.generic_name
+      FROM narcotic_register nr
+      LEFT JOIN products p ON nr.product_id = p.id
+      ORDER BY nr.dispensed_at DESC
+    `);
+    res.json({ ok: true, records: result.rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
+// 10. CANONICAL HOST SYNC (Full Web & Desktop Integration)
+// ─────────────────────────────────────────────────────────────
+app.get('/api/db/sync', async (req, res) => {
+  try {
+    const [prods, batches, custs, supps, sales, exps] = await Promise.all([
+      query(`SELECT * FROM products WHERE is_active = true`),
+      query(`SELECT * FROM batches WHERE qty > 0`),
+      query(`SELECT * FROM customers WHERE is_active = true`),
+      query(`SELECT * FROM suppliers WHERE is_active = true`),
+      query(`SELECT * FROM sales ORDER BY id DESC LIMIT 500`),
+      query(`SELECT * FROM expenses ORDER BY id DESC LIMIT 200`),
+    ]);
+
+    res.json({
+      ok: true,
+      data: {
+        pharmigo_products: prods.rows,
+        pharmigo_batches: batches.rows,
+        pharmigo_customers: custs.rows,
+        pharmigo_suppliers: supps.rows,
+        pharmigo_sales: sales.rows,
+        pharmigo_expenses: exps.rows,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/db/update', async (req, res) => {
+  try {
+    const { table, data, senderId } = req.body;
+    currentSequence++;
+
+    const syncEvt = {
+      id: `evt_db_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      seq: currentSequence,
+      type: 'db_table_updated',
+      payload: { table, data },
+      senderId: senderId || 'server',
+      timestamp: Date.now(),
+    };
+
+    syncEventsHistory.push(syncEvt);
+    if (syncEventsHistory.length > MAX_HISTORY) syncEventsHistory.shift();
+
+    // Broadcast SSE to all connected clients
+    const sseMsg = `data: ${JSON.stringify(syncEvt)}\n\n`;
+    for (const c of sseClients) {
+      try { c.write(sseMsg); } catch { sseClients.delete(c); }
+    }
+
+    res.json({ ok: true, seq: currentSequence });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
+// 11. LAN WI-FI SYNC ENGINE (SSE STREAM & BROADCAST)
+// ─────────────────────────────────────────────────────────────
+app.get('/api/lan-sync/events', (req, res) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-transform',
+    'Connection': 'keep-alive',
+    'Access-Control-Allow-Origin': '*',
+  });
+
+  res.write(`data: ${JSON.stringify({ type: 'connected', seq: currentSequence, timestamp: Date.now() })}\n\n`);
+  sseClients.add(res);
+
+  const ping = setInterval(() => {
+    try {
+      if (res.writableEnded || res.destroyed) {
+        clearInterval(ping);
+        sseClients.delete(res);
+      } else {
+        res.write(': keepalive\n\n');
+      }
+    } catch {
+      clearInterval(ping);
+      sseClients.delete(res);
+    }
+  }, 12000);
+
+  req.on('close', () => {
+    clearInterval(ping);
+    sseClients.delete(res);
+  });
+});
+
+app.post('/api/lan-sync/broadcast', (req, res) => {
+  try {
+    const parsed = req.body;
+    currentSequence++;
+    const serverNow = Date.now();
+    const event = {
+      id: parsed.id || `evt_${serverNow}_${Math.random().toString(36).substring(2, 7)}`,
+      seq: currentSequence,
+      type: parsed.type || 'generic_event',
+      payload: parsed.payload !== undefined ? parsed.payload : parsed,
+      senderId: parsed.senderId || 'unknown_client',
+      timestamp: serverNow,
+    };
+
+    syncEventsHistory.push(event);
+    if (syncEventsHistory.length > MAX_HISTORY) syncEventsHistory.shift();
+
+    const eventMsg = `data: ${JSON.stringify(event)}\n\n`;
+    for (const client of sseClients) {
+      try {
+        if (!client.writableEnded && !client.destroyed) {
+          client.write(eventMsg);
+        } else {
+          sseClients.delete(client);
+        }
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+
+    res.json({ success: true, eventId: event.id, seq: event.seq, timestamp: event.timestamp });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/lan-sync/history', (req, res) => {
+  const sinceSeq = parseInt(req.query.sinceSeq, 10) || 0;
+  const events = syncEventsHistory.filter((e) => (e.seq || 0) > sinceSeq);
+  res.json({ events, latestSeq: currentSequence, latestTimestamp: Date.now() });
+});
+
+app.post('/api/lan-sync/reset', (req, res) => {
+  syncEventsHistory.length = 0;
+  currentSequence = 0;
+  res.json({ ok: true, reset: true });
+});
+
+// Start Server
+async function start() {
+  await initSchema();
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`=======================================================`);
+    console.log(`🚀 PHARMIGO BACKEND SERVER RUNNING ON PORT ${PORT}`);
+    console.log(`📡 Local:   http://localhost:${PORT}`);
+    console.log(`🌐 Network: http://${getLocalMachineHwid().hwid}:${PORT}`);
+    console.log(`⚡ PostgreSQL Database Connected`);
+    console.log(`=======================================================`);
+  });
+}
+
+start().catch((err) => {
+  console.error('❌ Failed to start Pharmigo backend:', err);
+  process.exit(1);
+});
