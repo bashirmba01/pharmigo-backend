@@ -798,11 +798,15 @@ app.post('/api/db/update', async (req, res) => {
 
     // Persist to PostgreSQL pharmigo_sync_store
     try {
-      await query(`
-        INSERT INTO pharmigo_sync_store (table_key, data, updated_at)
-        VALUES ($1, $2, now())
-        ON CONFLICT (table_key) DO UPDATE SET data = EXCLUDED.data, updated_at = now()
-      `, [table, JSON.stringify(data)]);
+      if (data === null) {
+        await query(`DELETE FROM pharmigo_sync_store WHERE table_key = $1`, [table]);
+      } else {
+        await query(`
+          INSERT INTO pharmigo_sync_store (table_key, data, updated_at)
+          VALUES ($1, $2, now())
+          ON CONFLICT (table_key) DO UPDATE SET data = EXCLUDED.data, updated_at = now()
+        `, [table, JSON.stringify(data)]);
+      }
     } catch (dbErr) {
       console.error('Failed to persist to pharmigo_sync_store:', dbErr);
     }
