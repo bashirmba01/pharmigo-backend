@@ -511,5 +511,15 @@ export async function initSchema() {
     )
   `);
 
+  // --- Pharmigo Cloud Synchronization Store ---
+  await query(`
+    CREATE TABLE IF NOT EXISTS pharmigo_sync_store (
+      id serial PRIMARY KEY,
+      table_key text UNIQUE NOT NULL,
+      data jsonb,
+      updated_at timestamptz DEFAULT now()
+    )
+  `);
+
   console.log('✅ Master Schema Initialized: Pharmigo, Restaurant, School & Shoppigo Active');
 }

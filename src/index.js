@@ -729,26 +729,61 @@ app.get('/api/narcotics', async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 app.get('/api/db/sync', async (req, res) => {
   try {
-    const [prods, batches, custs, supps, sales, exps] = await Promise.all([
-      query(`SELECT * FROM products WHERE is_active = true`),
-      query(`SELECT * FROM batches WHERE qty > 0`),
-      query(`SELECT * FROM customers WHERE is_active = true`),
-      query(`SELECT * FROM suppliers WHERE is_active = true`),
-      query(`SELECT * FROM sales ORDER BY id DESC LIMIT 500`),
-      query(`SELECT * FROM expenses ORDER BY id DESC LIMIT 200`),
+    const [prods, batches, custs, supps, sales, exps, storeRows] = await Promise.all([
+      query(`SELECT * FROM products WHERE is_active = true`).catch(() => ({ rows: [] })),
+      query(`SELECT * FROM batches WHERE qty > 0`).catch(() => ({ rows: [] })),
+      query(`SELECT * FROM customers WHERE is_active = true`).catch(() => ({ rows: [] })),
+      query(`SELECT * FROM suppliers WHERE is_active = true`).catch(() => ({ rows: [] })),
+      query(`SELECT * FROM sales ORDER BY id DESC LIMIT 500`).catch(() => ({ rows: [] })),
+      query(`SELECT * FROM expenses ORDER BY id DESC LIMIT 200`).catch(() => ({ rows: [] })),
+      query(`SELECT table_key, data FROM pharmigo_sync_store`).catch(() => ({ rows: [] })),
     ]);
+
+    const resultData = {
+      pharmigo_products: prods.rows,
+      pharmigo_batches: batches.rows,
+      pharmigo_customers: custs.rows,
+      pharmigo_suppliers: supps.rows,
+      pharmigo_sales: sales.rows,
+      pharmigo_expenses: exps.rows,
+    };
+
+    // Overlay all persistent synced tables from pharmigo_sync_store (settings, agencies, counters, employees, etc.)
+    if (storeRows && storeRows.rows) {
+      for (const row of storeRows.rows) {
+        if (row.table_key && row.data !== undefined) {
+          resultData[row.table_key] = row.data;
+        }
+      }
+    }
 
     res.json({
       ok: true,
-      data: {
-        pharmigo_products: prods.rows,
-        pharmigo_batches: batches.rows,
-        pharmigo_customers: custs.rows,
-        pharmigo_suppliers: supps.rows,
-        pharmigo_sales: sales.rows,
-        pharmigo_expenses: exps.rows,
-      },
+      data: resultData,
     });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/db/sync', async (req, res) => {
+  try {
+    const dump = req.body || {};
+    const entries = Object.entries(dump);
+    for (const [table, data] of entries) {
+      if (data !== undefined && data !== null) {
+        try {
+          await query(`
+            INSERT INTO pharmigo_sync_store (table_key, data, updated_at)
+            VALUES ($1, $2, now())
+            ON CONFLICT (table_key) DO UPDATE SET data = EXCLUDED.data, updated_at = now()
+          `, [table, JSON.stringify(data)]);
+        } catch (e) {
+          console.error(`Failed to bulk sync table ${table}:`, e);
+        }
+      }
+    }
+    res.json({ ok: true, count: entries.length });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -757,6 +792,21 @@ app.get('/api/db/sync', async (req, res) => {
 app.post('/api/db/update', async (req, res) => {
   try {
     const { table, data, senderId } = req.body;
+    if (!table) {
+      return res.status(400).json({ error: 'table is required' });
+    }
+
+    // Persist to PostgreSQL pharmigo_sync_store
+    try {
+      await query(`
+        INSERT INTO pharmigo_sync_store (table_key, data, updated_at)
+        VALUES ($1, $2, now())
+        ON CONFLICT (table_key) DO UPDATE SET data = EXCLUDED.data, updated_at = now()
+      `, [table, JSON.stringify(data)]);
+    } catch (dbErr) {
+      console.error('Failed to persist to pharmigo_sync_store:', dbErr);
+    }
+
     currentSequence++;
 
     const syncEvt = {
