@@ -511,15 +511,45 @@ export async function initSchema() {
     )
   `);
 
-  // --- Pharmigo Cloud Synchronization Store ---
+  // --- Pharmigo Cloud Synchronization Store (Multi-Tenant Isolated by Domain/Tenant) ---
   await query(`
     CREATE TABLE IF NOT EXISTS pharmigo_sync_store (
       id serial PRIMARY KEY,
-      table_key text UNIQUE NOT NULL,
+      tenant_id text NOT NULL DEFAULT 'pharmigo.mbasofthub.com',
+      table_key text NOT NULL,
       data jsonb,
       updated_at timestamptz DEFAULT now()
     )
   `);
 
-  console.log('✅ Master Schema Initialized: Pharmigo, Restaurant, School & Shoppigo Active');
+  // Safe live migration for existing pharmigo_sync_store rows
+  try {
+    await query(`ALTER TABLE pharmigo_sync_store ADD COLUMN IF NOT EXISTS tenant_id text NOT NULL DEFAULT 'pharmigo.mbasofthub.com'`);
+    await query(`ALTER TABLE pharmigo_sync_store DROP CONSTRAINT IF EXISTS pharmigo_sync_store_table_key_key`);
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_pharmigo_sync_tenant_table ON pharmigo_sync_store (tenant_id, table_key)`);
+  } catch (migErr) {
+    console.warn('Sync store tenant migration warning:', migErr.message);
+  }
+
+  // --- Cloud SaaS Domain Registry & Subscription Control Table ---
+  await query(`
+    CREATE TABLE IF NOT EXISTS saas_domains (
+      id serial PRIMARY KEY,
+      domain text UNIQUE NOT NULL,
+      client_name text NOT NULL DEFAULT 'Cloud Client',
+      product_code text NOT NULL DEFAULT 'PHM',
+      status text NOT NULL DEFAULT 'unactivated',
+      license_key text,
+      plan_tier text DEFAULT 'partner_enterprise',
+      max_branches int DEFAULT 50,
+      max_counters int DEFAULT 20,
+      expires_at timestamptz,
+      notes text,
+      last_seen_at timestamptz DEFAULT now(),
+      created_at timestamptz DEFAULT now(),
+      updated_at timestamptz DEFAULT now()
+    )
+  `);
+
+  console.log('✅ Master Schema Initialized: Pharmigo Multi-Tenant SaaS, Restaurant, School & Shoppigo Active');
 }

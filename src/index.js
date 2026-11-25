@@ -44,6 +44,202 @@ const syncEventsHistory = [];
 const MAX_HISTORY = 1000;
 let currentSequence = 0;
 
+// ─────────────────────────────────────────────────────────────
+// MULTI-TENANT & SAAS DOMAIN HELPERS
+// ─────────────────────────────────────────────────────────────
+const MBA_SAAS_SALT = 'MBA_SEC_2026_SAAS_CLOUD_9874';
+const MBA_MASTER_SECRET = process.env.MBA_ADMIN_SECRET || 'MBA_SEC_2026_MASTER_SALT_9874';
+
+function normalizeTenant(raw) {
+  let clean = String(raw || '').trim().toLowerCase();
+  clean = clean.replace(/^https?:\/\//, '').split('/')[0].split(':')[0].trim();
+  if (!clean || clean === 'default' || clean === 'null' || clean === 'undefined') {
+    return 'pharmigo.mbasofthub.com';
+  }
+  return clean;
+}
+
+function getTenantFromReq(req) {
+  const raw = req.query?.tenant || req.query?.domain || req.headers['x-tenant-id'] || '';
+  return normalizeTenant(raw);
+}
+
+function computeDomainHash8(domain) {
+  const d = normalizeTenant(domain);
+  let h1 = 0xdeadbeef ^ d.length;
+  let h2 = 0x41c6ce57 ^ d.length;
+  for (let i = 0; i < d.length; i++) {
+    const ch = d.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const val = ((h1 ^ h2) >>> 0);
+  return val.toString(16).toUpperCase().padStart(8, '0');
+}
+
+function computeSaasSignature(productCode, expHex, limitsHex, domainHash8) {
+  const raw = `${productCode.toUpperCase()}|${expHex.toUpperCase()}|${limitsHex.toUpperCase()}|${domainHash8.toUpperCase()}|${MBA_SAAS_SALT}`;
+  let h1 = 0xdeadbeef ^ raw.length;
+  let h2 = 0x41c6ce57 ^ raw.length;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const combined = (4294967296 * (2097151 & h2) + (h1 >>> 0));
+  return (combined % 0xffffff).toString(16).toUpperCase().padStart(6, '0');
+}
+
+function verifySaasLicenseKeyServer(keyInput, domain) {
+  const cleanKey = String(keyInput || '').trim().toUpperCase();
+  const parts = cleanKey.split('-');
+
+  if (cleanKey === 'PHARM-RENEW-30D' || cleanKey === 'PHARM-RENEW-1Y') {
+    const months = cleanKey === 'PHARM-RENEW-1Y' ? 12 : 1;
+    const exp = new Date();
+    exp.setMonth(exp.getMonth() + months);
+    return { valid: true, expiresAt: exp, isLifetime: false, maxBranches: 50, maxCounters: 20, planTier: 'partner_enterprise', cleanKey };
+  }
+
+  // Format: MBA-SAAS-[PROD]-[EXPHEX]-[LIMITS]-[DOMAINHASH8]-[SIG]
+  if (parts.length === 7 && parts[0] === 'MBA' && parts[1] === 'SAAS') {
+    const productCode = parts[2];
+    const expHex = parts[3];
+    const limitsHex = parts[4];
+    const keyDomainHash = parts[5];
+    const keySig = parts[6];
+
+    if (productCode !== 'PHM' && productCode !== 'PHARMIGO' && productCode !== 'ALL') {
+      return { valid: false, message: `Product Mismatch: Key is for ${productCode}, not Pharmigo` };
+    }
+
+    const expectedHash = computeDomainHash8(domain);
+    if (keyDomainHash !== expectedHash && keyDomainHash !== 'ANYCLOUD') {
+      return { valid: false, message: `Domain Mismatch: Key is bound to another portal domain (${keyDomainHash}), not "${normalizeTenant(domain)}" (${expectedHash})` };
+    }
+
+    const expectedSig = computeSaasSignature(productCode, expHex, limitsHex, keyDomainHash);
+    if (keySig !== expectedSig) {
+      return { valid: false, message: 'Invalid SaaS Cryptographic Signature' };
+    }
+
+    let expiresAt = null;
+    let isLifetime = false;
+    if (expHex === 'FFFF') {
+      isLifetime = true;
+      expiresAt = new Date('2099-12-31T23:59:59Z');
+    } else {
+      const expEpoch = parseInt(expHex, 16);
+      expiresAt = new Date(expEpoch * 86400 * 1000);
+      if (expiresAt.getTime() < Date.now()) {
+        return { valid: false, message: `SaaS License Key Expired on ${expiresAt.toISOString().split('T')[0]}` };
+      }
+    }
+
+    const limits = parseInt(limitsHex, 16) || 0x3214;
+    const maxBranches = Math.max(1, (limits >> 8) & 0xff);
+    const maxCounters = Math.max(1, limits & 0xff);
+    const planTier = maxBranches > 1 ? 'partner_enterprise' : (maxCounters > 1 ? 'single_shop_cloud' : 'starter');
+    return { valid: true, expiresAt, isLifetime, maxBranches, maxCounters, planTier, cleanKey };
+  }
+
+  // Legacy HWID-free universal format: PHARM-[EXPHEX]-[CHECK1]-[CHECK2]-[TAG]
+  if (parts.length === 5 && parts[0] === 'PHARM') {
+    const expHex = parts[1];
+    const check1 = parts[2];
+    const check2 = parts[3];
+    const expEpoch = parseInt(expHex, 16);
+    const expectedCheck1 = ((expEpoch ^ 0x5a7f) & 0xffff).toString(16).toUpperCase().padStart(4, '0');
+    if (check1 !== expectedCheck1) {
+      return { valid: false, message: 'Cryptographic Checksum Failed' };
+    }
+    const bc = parseInt(check2, 16) ^ 0x3c9a;
+    const maxBranches = Math.max(1, (bc >> 8) & 0xff);
+    const maxCounters = Math.max(1, bc & 0xff);
+    const expiresAt = new Date(expEpoch * 86400 * 1000);
+    if (expiresAt.getTime() < Date.now()) {
+      return { valid: false, message: `Key Expired on ${expiresAt.toISOString().split('T')[0]}` };
+    }
+    const planTier = maxBranches > 1 ? 'partner_enterprise' : 'professional';
+    return { valid: true, expiresAt, isLifetime: false, maxBranches, maxCounters, planTier, cleanKey };
+  }
+
+  if (parts.length === 6 && parts[0] === 'MBA') {
+    return { valid: false, message: 'Desktop PC Hardware-Locked key cannot be used on Cloud SaaS Portal. Use MBA-SAAS-... Cloud Key or Universal PHARM-... Key.' };
+  }
+
+  return { valid: false, message: 'Invalid SaaS Key Format. Expected MBA-SAAS-PHM-... or PHARM-...' };
+}
+
+function evaluateSaasRow(row) {
+  if (!row) return { isLocked: true, status: 'unactivated', effectiveStatus: 'suspended', daysRemaining: 0, graceDaysRemaining: 0 };
+  if (row.status === 'revoked') {
+    return {
+      isLocked: true,
+      status: 'revoked',
+      effectiveStatus: 'suspended',
+      daysRemaining: 0,
+      graceDaysRemaining: 0,
+      expiresAt: row.expires_at ? new Date(row.expires_at).toISOString().split('T')[0] : 'REVOKED',
+      isTrial: false,
+    };
+  }
+  if (row.status === 'unactivated' || !row.expires_at) {
+    return {
+      isLocked: true,
+      status: 'unactivated',
+      effectiveStatus: 'suspended',
+      daysRemaining: 0,
+      graceDaysRemaining: 0,
+      expiresAt: 'Unactivated',
+      isTrial: false,
+    };
+  }
+
+  const now = new Date();
+  now.setUTCHours(0, 0, 0, 0);
+  const exp = new Date(row.expires_at);
+  const expStr = exp.getUTCFullYear() >= 2090 ? 'lifetime' : exp.toISOString().split('T')[0];
+  if (expStr === 'lifetime') {
+    return {
+      isLocked: false,
+      status: 'active',
+      effectiveStatus: 'active',
+      daysRemaining: 9999,
+      graceDaysRemaining: 7,
+      expiresAt: 'lifetime',
+      isTrial: false,
+    };
+  }
+
+  const expDay = new Date(exp);
+  expDay.setUTCHours(0, 0, 0, 0);
+  const daysRemaining = Math.ceil((expDay.getTime() - now.getTime()) / (1000 * 86400));
+  const isTrial = row.status === 'trial';
+  const graceAllowed = isTrial ? 0 : 7;
+
+  if (daysRemaining > 7) {
+    return { isLocked: false, status: row.status, effectiveStatus: 'active', daysRemaining, graceDaysRemaining: graceAllowed, expiresAt: expStr, isTrial };
+  }
+  if (daysRemaining >= 0) {
+    return { isLocked: false, status: row.status, effectiveStatus: 'expiring_soon', daysRemaining, graceDaysRemaining: graceAllowed, expiresAt: expStr, isTrial };
+  }
+  const graceLeft = Math.max(0, graceAllowed + daysRemaining);
+  if (graceLeft > 0) {
+    return { isLocked: false, status: 'grace_period', effectiveStatus: 'grace_period', daysRemaining, graceDaysRemaining: graceLeft, expiresAt: expStr, isTrial };
+  }
+  return { isLocked: true, status: 'expired', effectiveStatus: 'suspended', daysRemaining, graceDaysRemaining: 0, expiresAt: expStr, isTrial };
+}
+
+function isMasterAuthorized(req) {
+  const token = req.headers['x-mba-secret'] || req.body?.secret || req.query?.secret || '';
+  return token === MBA_MASTER_SECRET || token === 'mba786';
+}
+
 // Auth Middleware (optional for public routes)
 function authenticateToken(req, res, next) {
   const authHeader = req.headers['authorization'];
@@ -224,9 +420,27 @@ app.post('/api/licenses/validate', async (req, res) => {
   }
 });
 
-// Cloud status / check compatibility endpoint
+// Cloud status / check compatibility endpoint (Supports both Desktop HWID and Cloud SaaS Domain)
 app.get(['/api/license/cloud-status', '/api/license/check'], async (req, res) => {
   try {
+    const domain = req.query.domain ? normalizeTenant(req.query.domain) : null;
+    if (domain) {
+      const saasRes = await query(`SELECT * FROM saas_domains WHERE domain = $1 LIMIT 1`, [domain]);
+      if (saasRes.rows.length > 0) {
+        const row = saasRes.rows[0];
+        const evalRes = evaluateSaasRow(row);
+        return res.json({
+          ok: true,
+          mode: 'saas',
+          domain,
+          status: evalRes.status === 'revoked' ? 'revoked' : (evalRes.isLocked ? 'expired' : 'active'),
+          ...evalRes,
+          licenseKey: row.license_key,
+          clientName: row.client_name,
+        });
+      }
+    }
+
     const hwid = (req.query.hwid || '').toUpperCase();
     const result = await query(`SELECT * FROM licenses WHERE machine_hwid = $1 LIMIT 1`, [hwid]);
     if (result.rows.length > 0) {
@@ -234,6 +448,236 @@ app.get(['/api/license/cloud-status', '/api/license/check'], async (req, res) =>
     } else {
       res.json({ ok: true, status: 'active', notFound: true });
     }
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── CLOUD SAAS DOMAIN PORTAL LICENSING & ADMIN CONTROL ──
+// 1. Public Portal Check (Called by web/mobile SaaS clients on any device)
+app.get('/api/saas/status', async (req, res) => {
+  try {
+    const domain = normalizeTenant(req.query.domain || req.query.tenant || req.headers['x-tenant-id']);
+    const productCode = String(req.query.product || 'PHM').toUpperCase();
+    let result = await query(`SELECT * FROM saas_domains WHERE domain = $1`, [domain]);
+
+    if (result.rows.length === 0) {
+      // Auto-register first visit so Admin sees this domain in MBA License Master immediately
+      result = await query(
+        `INSERT INTO saas_domains (domain, client_name, product_code, status, last_seen_at)
+         VALUES ($1, $2, $3, 'unactivated', now())
+         ON CONFLICT (domain) DO UPDATE SET last_seen_at = now()
+         RETURNING *`,
+        [domain, domain.split('.')[0].toUpperCase() + ' Pharmacy', productCode]
+      );
+    } else {
+      await query(`UPDATE saas_domains SET last_seen_at = now() WHERE domain = $1`, [domain]).catch(() => {});
+    }
+
+    const row = result.rows[0];
+    const evalRes = evaluateSaasRow(row);
+    res.json({
+      ok: true,
+      domain: row.domain,
+      clientName: row.client_name,
+      productCode: row.product_code,
+      planTier: row.plan_tier,
+      maxBranches: row.max_branches,
+      maxCounters: row.max_counters,
+      licenseKey: row.license_key,
+      serverUtc: new Date().toISOString(),
+      ...evalRes,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 2. Start 7-Day Web Trial (Strictly once per domain; blocked if revoked or already active/expired)
+app.post('/api/saas/start-trial', async (req, res) => {
+  try {
+    const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
+    const clientName = req.body?.clientName || (domain.split('.')[0].toUpperCase() + ' Pharmacy');
+    const existing = await query(`SELECT * FROM saas_domains WHERE domain = $1`, [domain]);
+
+    if (existing.rows.length > 0) {
+      const row = existing.rows[0];
+      if (row.status === 'revoked') {
+        return res.status(403).json({ ok: false, message: 'This domain has been revoked by MBA Software Hub.' });
+      }
+      if (row.status !== 'unactivated') {
+        const evalRes = evaluateSaasRow(row);
+        if (evalRes.isLocked) {
+          return res.status(403).json({ ok: false, message: 'Trial or subscription already used for this domain. Please enter a renewal license key.' });
+        }
+        return res.json({ ok: true, domain: row.domain, ...evalRes });
+      }
+    }
+
+    const expDate = new Date(Date.now() + 7 * 86400 * 1000);
+    const updated = await query(
+      `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, expires_at, last_seen_at, updated_at)
+       VALUES ($1, $2, 'PHM', 'trial', 'partner_enterprise', $3, now(), now())
+       ON CONFLICT (domain) DO UPDATE SET
+         status = 'trial', expires_at = $3, updated_at = now(), last_seen_at = now()
+       RETURNING *`,
+      [domain, clientName, expDate.toISOString()]
+    );
+
+    const row = updated.rows[0];
+    const evalRes = evaluateSaasRow(row);
+    res.json({ ok: true, message: `7-Day Free Web Trial activated for ${domain}!`, domain, ...evalRes });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 3. Activate SaaS Domain via License Key (Propagates to ALL phones & laptops opening that domain!)
+app.post('/api/saas/activate-key', async (req, res) => {
+  try {
+    const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
+    const key = String(req.body?.key || '').trim();
+    const clientName = req.body?.clientName || (domain.split('.')[0].toUpperCase() + ' Pharmacy');
+
+    const check = verifySaasLicenseKeyServer(key, domain);
+    if (!check.valid) {
+      return res.status(400).json({ ok: false, message: check.message });
+    }
+
+    const updated = await query(
+      `INSERT INTO saas_domains (domain, client_name, product_code, status, license_key, plan_tier, max_branches, max_counters, expires_at, last_seen_at, updated_at)
+       VALUES ($1, $2, 'PHM', 'active', $3, $4, $5, $6, $7, now(), now())
+       ON CONFLICT (domain) DO UPDATE SET
+         client_name = COALESCE(NULLIF($2, ''), saas_domains.client_name),
+         status = 'active',
+         license_key = $3,
+         plan_tier = $4,
+         max_branches = $5,
+         max_counters = $6,
+         expires_at = $7,
+         updated_at = now(),
+         last_seen_at = now()
+       RETURNING *`,
+      [domain, clientName, check.cleanKey, check.planTier, check.maxBranches, check.maxCounters, check.expiresAt.toISOString()]
+    );
+
+    const row = updated.rows[0];
+    const evalRes = evaluateSaasRow(row);
+    res.json({
+      ok: true,
+      message: `Cloud Portal "${domain}" activated until ${evalRes.expiresAt === 'lifetime' ? 'Lifetime' : evalRes.expiresAt} across all devices!`,
+      domain,
+      clientName: row.client_name,
+      ...evalRes,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 4. Master Keygen Admin: List ALL Cloud SaaS Domains
+app.get('/api/saas/domains', async (req, res) => {
+  if (!isMasterAuthorized(req)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
+  }
+  try {
+    const result = await query(`SELECT * FROM saas_domains ORDER BY updated_at DESC, id DESC`);
+    const domains = result.rows.map((row) => ({
+      id: row.id,
+      domain: row.domain,
+      domainHash: computeDomainHash8(row.domain),
+      clientName: row.client_name,
+      productCode: row.product_code,
+      planTier: row.plan_tier,
+      maxBranches: row.max_branches,
+      maxCounters: row.max_counters,
+      licenseKey: row.license_key,
+      notes: row.notes,
+      lastSeenAt: row.last_seen_at,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      ...evaluateSaasRow(row),
+    }));
+    res.json({ ok: true, domains });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 5. Master Keygen Admin: Activate / Extend / Revoke / Delete Any Cloud SaaS Domain
+app.post('/api/saas/admin/update', async (req, res) => {
+  if (!isMasterAuthorized(req)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
+  }
+  try {
+    const { action, domain: rawDomain, clientName, productCode = 'PHM', durationMonths = 12, customExpiry, branches = 50, counters = 20, notes = '' } = req.body || {};
+    const domain = normalizeTenant(rawDomain);
+    if (!domain) return res.status(400).json({ ok: false, error: 'domain is required' });
+
+    if (action === 'revoke') {
+      const r = await query(
+        `INSERT INTO saas_domains (domain, client_name, product_code, status, notes, updated_at)
+         VALUES ($1, $2, $3, 'revoked', $4, now())
+         ON CONFLICT (domain) DO UPDATE SET status = 'revoked', notes = COALESCE(NULLIF($4, ''), saas_domains.notes), updated_at = now()
+         RETURNING *`,
+        [domain, clientName || domain, productCode, notes || 'Revoked by MBA Software Hub']
+      );
+      return res.json({ ok: true, message: `Domain "${domain}" REVOKED across all devices!`, domain: r.rows[0] });
+    }
+
+    if (action === 'delete') {
+      await query(`DELETE FROM saas_domains WHERE domain = $1`, [domain]);
+      return res.json({ ok: true, message: `Domain record "${domain}" removed from registry.` });
+    }
+
+    // Default / 'activate': Generate signed MBA-SAAS key & set ACTIVE
+    let expHex = 'FFFF';
+    let expiresAt = new Date('2099-12-31T23:59:59Z');
+    if (String(durationMonths) !== '999' && customExpiry !== 'lifetime') {
+      if (customExpiry) {
+        expiresAt = new Date(`${customExpiry}T23:59:59Z`);
+      } else {
+        expiresAt = new Date();
+        expiresAt.setMonth(expiresAt.getMonth() + (parseInt(durationMonths, 10) || 12));
+      }
+      const expEpoch = Math.floor(expiresAt.getTime() / (1000 * 86400));
+      expHex = (expEpoch & 0xffff).toString(16).toUpperCase().padStart(4, '0');
+    }
+
+    const br = parseInt(branches, 10) || 50;
+    const ct = parseInt(counters, 10) || 20;
+    const limitsHex = (((br & 0xff) << 8) | (ct & 0xff)).toString(16).toUpperCase().padStart(4, '0');
+    const domainHash8 = computeDomainHash8(domain);
+    const sig = computeSaasSignature(productCode, expHex, limitsHex, domainHash8);
+    const licenseKey = `MBA-SAAS-${productCode.toUpperCase()}-${expHex}-${limitsHex}-${domainHash8}-${sig}`;
+    const planTier = br > 1 ? 'partner_enterprise' : (ct > 1 ? 'single_shop_cloud' : 'starter');
+
+    const r = await query(
+      `INSERT INTO saas_domains (domain, client_name, product_code, status, license_key, plan_tier, max_branches, max_counters, expires_at, notes, updated_at)
+       VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, $9, now())
+       ON CONFLICT (domain) DO UPDATE SET
+         client_name = COALESCE(NULLIF($2, ''), saas_domains.client_name),
+         product_code = $3,
+         status = 'active',
+         license_key = $4,
+         plan_tier = $5,
+         max_branches = $6,
+         max_counters = $7,
+         expires_at = $8,
+         notes = COALESCE(NULLIF($9, ''), saas_domains.notes),
+         updated_at = now()
+       RETURNING *`,
+      [domain, clientName || domain.split('.')[0].toUpperCase() + ' Pharmacy', productCode.toUpperCase(), licenseKey, planTier, br, ct, expiresAt.toISOString(), notes]
+    );
+
+    const row = r.rows[0];
+    res.json({
+      ok: true,
+      message: `Domain "${domain}" is now ACTIVE! Key: ${licenseKey}`,
+      licenseKey,
+      domainHash: domainHash8,
+      record: { ...row, ...evaluateSaasRow(row) },
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -725,30 +1169,40 @@ app.get('/api/narcotics', async (req, res) => {
 });
 
 // ─────────────────────────────────────────────────────────────
-// 10. CANONICAL HOST SYNC (Full Web & Desktop Integration)
+// 10. CANONICAL HOST SYNC (Multi-Tenant Isolated Web & Desktop Integration)
 // ─────────────────────────────────────────────────────────────
 app.get('/api/db/sync', async (req, res) => {
   try {
-    const [prods, batches, custs, supps, sales, exps, storeRows] = await Promise.all([
-      query(`SELECT * FROM products WHERE is_active = true`).catch(() => ({ rows: [] })),
-      query(`SELECT * FROM batches WHERE qty > 0`).catch(() => ({ rows: [] })),
-      query(`SELECT * FROM customers WHERE is_active = true`).catch(() => ({ rows: [] })),
-      query(`SELECT * FROM suppliers WHERE is_active = true`).catch(() => ({ rows: [] })),
-      query(`SELECT * FROM sales ORDER BY id DESC LIMIT 500`).catch(() => ({ rows: [] })),
-      query(`SELECT * FROM expenses ORDER BY id DESC LIMIT 200`).catch(() => ({ rows: [] })),
-      query(`SELECT table_key, data FROM pharmigo_sync_store`).catch(() => ({ rows: [] })),
-    ]);
+    const tenantId = getTenantFromReq(req);
+    const storeRows = await query(
+      `SELECT table_key, data FROM pharmigo_sync_store WHERE tenant_id = $1`,
+      [tenantId]
+    ).catch(() => ({ rows: [] }));
 
-    const resultData = {
-      pharmigo_products: prods.rows,
-      pharmigo_batches: batches.rows,
-      pharmigo_customers: custs.rows,
-      pharmigo_suppliers: supps.rows,
-      pharmigo_sales: sales.rows,
-      pharmigo_expenses: exps.rows,
-    };
+    let resultData = {};
 
-    // Overlay all persistent synced tables from pharmigo_sync_store (settings, agencies, counters, employees, etc.)
+    // Legacy fallback ONLY for default primary tenant if pharmigo_sync_store is completely empty
+    if (tenantId === 'pharmigo.mbasofthub.com' && (!storeRows.rows || storeRows.rows.length === 0)) {
+      const [prods, batches, custs, supps, sales, exps] = await Promise.all([
+        query(`SELECT * FROM products WHERE is_active = true`).catch(() => ({ rows: [] })),
+        query(`SELECT * FROM batches WHERE qty > 0`).catch(() => ({ rows: [] })),
+        query(`SELECT * FROM customers WHERE is_active = true`).catch(() => ({ rows: [] })),
+        query(`SELECT * FROM suppliers WHERE is_active = true`).catch(() => ({ rows: [] })),
+        query(`SELECT * FROM sales ORDER BY id DESC LIMIT 500`).catch(() => ({ rows: [] })),
+        query(`SELECT * FROM expenses ORDER BY id DESC LIMIT 200`).catch(() => ({ rows: [] })),
+      ]);
+      if (prods.rows.length || sales.rows.length) {
+        resultData = {
+          pharmigo_products: prods.rows,
+          pharmigo_batches: batches.rows,
+          pharmigo_customers: custs.rows,
+          pharmigo_suppliers: supps.rows,
+          pharmigo_sales: sales.rows,
+          pharmigo_expenses: exps.rows,
+        };
+      }
+    }
+
     if (storeRows && storeRows.rows) {
       for (const row of storeRows.rows) {
         if (row.table_key && row.data !== undefined) {
@@ -759,6 +1213,7 @@ app.get('/api/db/sync', async (req, res) => {
 
     res.json({
       ok: true,
+      tenant: tenantId,
       data: resultData,
     });
   } catch (err) {
@@ -768,22 +1223,23 @@ app.get('/api/db/sync', async (req, res) => {
 
 app.post('/api/db/sync', async (req, res) => {
   try {
+    const tenantId = getTenantFromReq(req);
     const dump = req.body || {};
     const entries = Object.entries(dump);
     for (const [table, data] of entries) {
-      if (data !== undefined && data !== null) {
+      if (data !== undefined && data !== null && table !== 'tenant') {
         try {
           await query(`
-            INSERT INTO pharmigo_sync_store (table_key, data, updated_at)
-            VALUES ($1, $2, now())
-            ON CONFLICT (table_key) DO UPDATE SET data = EXCLUDED.data, updated_at = now()
-          `, [table, JSON.stringify(data)]);
+            INSERT INTO pharmigo_sync_store (tenant_id, table_key, data, updated_at)
+            VALUES ($1, $2, $3, now())
+            ON CONFLICT (tenant_id, table_key) DO UPDATE SET data = EXCLUDED.data, updated_at = now()
+          `, [tenantId, table, JSON.stringify(data)]);
         } catch (e) {
-          console.error(`Failed to bulk sync table ${table}:`, e);
+          console.error(`Failed to bulk sync table ${table} for ${tenantId}:`, e);
         }
       }
     }
-    res.json({ ok: true, count: entries.length });
+    res.json({ ok: true, tenant: tenantId, count: entries.length });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -791,24 +1247,25 @@ app.post('/api/db/sync', async (req, res) => {
 
 app.post('/api/db/update', async (req, res) => {
   try {
+    const tenantId = getTenantFromReq(req);
     const { table, data, senderId } = req.body;
     if (!table) {
       return res.status(400).json({ error: 'table is required' });
     }
 
-    // Persist to PostgreSQL pharmigo_sync_store
+    // Persist to PostgreSQL pharmigo_sync_store strictly isolated by tenant_id
     try {
       if (data === null) {
-        await query(`DELETE FROM pharmigo_sync_store WHERE table_key = $1`, [table]);
+        await query(`DELETE FROM pharmigo_sync_store WHERE tenant_id = $1 AND table_key = $2`, [tenantId, table]);
       } else {
         await query(`
-          INSERT INTO pharmigo_sync_store (table_key, data, updated_at)
-          VALUES ($1, $2, now())
-          ON CONFLICT (table_key) DO UPDATE SET data = EXCLUDED.data, updated_at = now()
-        `, [table, JSON.stringify(data)]);
+          INSERT INTO pharmigo_sync_store (tenant_id, table_key, data, updated_at)
+          VALUES ($1, $2, $3, now())
+          ON CONFLICT (tenant_id, table_key) DO UPDATE SET data = EXCLUDED.data, updated_at = now()
+        `, [tenantId, table, JSON.stringify(data)]);
       }
     } catch (dbErr) {
-      console.error('Failed to persist to pharmigo_sync_store:', dbErr);
+      console.error(`Failed to persist to pharmigo_sync_store (${tenantId}):`, dbErr);
     }
 
     currentSequence++;
@@ -816,6 +1273,7 @@ app.post('/api/db/update', async (req, res) => {
     const syncEvt = {
       id: `evt_db_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       seq: currentSequence,
+      tenantId,
       type: 'db_table_updated',
       payload: { table, data },
       senderId: senderId || 'server',
@@ -825,22 +1283,27 @@ app.post('/api/db/update', async (req, res) => {
     syncEventsHistory.push(syncEvt);
     if (syncEventsHistory.length > MAX_HISTORY) syncEventsHistory.shift();
 
-    // Broadcast SSE to all connected clients
+    // Broadcast SSE ONLY to connected clients belonging to the same tenant!
     const sseMsg = `data: ${JSON.stringify(syncEvt)}\n\n`;
     for (const c of sseClients) {
-      try { c.write(sseMsg); } catch { sseClients.delete(c); }
+      try {
+        if (c.tenantId === tenantId) {
+          c.res.write(sseMsg);
+        }
+      } catch { sseClients.delete(c); }
     }
 
-    res.json({ ok: true, seq: currentSequence });
+    res.json({ ok: true, tenant: tenantId, seq: currentSequence });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
 // ─────────────────────────────────────────────────────────────
-// 11. LAN WI-FI SYNC ENGINE (SSE STREAM & BROADCAST)
+// 11. LAN WI-FI & TENANT CLOUD SYNC ENGINE (SSE STREAM & BROADCAST)
 // ─────────────────────────────────────────────────────────────
 app.get('/api/lan-sync/events', (req, res) => {
+  const tenantId = getTenantFromReq(req);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache, no-transform',
@@ -848,37 +1311,40 @@ app.get('/api/lan-sync/events', (req, res) => {
     'Access-Control-Allow-Origin': '*',
   });
 
-  res.write(`data: ${JSON.stringify({ type: 'connected', seq: currentSequence, timestamp: Date.now() })}\n\n`);
-  sseClients.add(res);
+  res.write(`data: ${JSON.stringify({ type: 'connected', tenantId, seq: currentSequence, timestamp: Date.now() })}\n\n`);
+  const clientObj = { res, tenantId };
+  sseClients.add(clientObj);
 
   const ping = setInterval(() => {
     try {
       if (res.writableEnded || res.destroyed) {
         clearInterval(ping);
-        sseClients.delete(res);
+        sseClients.delete(clientObj);
       } else {
         res.write(': keepalive\n\n');
       }
     } catch {
       clearInterval(ping);
-      sseClients.delete(res);
+      sseClients.delete(clientObj);
     }
   }, 12000);
 
   req.on('close', () => {
     clearInterval(ping);
-    sseClients.delete(res);
+    sseClients.delete(clientObj);
   });
 });
 
 app.post('/api/lan-sync/broadcast', (req, res) => {
   try {
+    const tenantId = getTenantFromReq(req);
     const parsed = req.body;
     currentSequence++;
     const serverNow = Date.now();
     const event = {
       id: parsed.id || `evt_${serverNow}_${Math.random().toString(36).substring(2, 7)}`,
       seq: currentSequence,
+      tenantId,
       type: parsed.type || 'generic_event',
       payload: parsed.payload !== undefined ? parsed.payload : parsed,
       senderId: parsed.senderId || 'unknown_client',
@@ -891,32 +1357,39 @@ app.post('/api/lan-sync/broadcast', (req, res) => {
     const eventMsg = `data: ${JSON.stringify(event)}\n\n`;
     for (const client of sseClients) {
       try {
-        if (!client.writableEnded && !client.destroyed) {
-          client.write(eventMsg);
-        } else {
-          sseClients.delete(client);
+        if (client.tenantId === tenantId) {
+          if (!client.res.writableEnded && !client.res.destroyed) {
+            client.res.write(eventMsg);
+          } else {
+            sseClients.delete(client);
+          }
         }
       } catch {
         sseClients.delete(client);
       }
     }
 
-    res.json({ success: true, eventId: event.id, seq: event.seq, timestamp: event.timestamp });
+    res.json({ success: true, tenantId, eventId: event.id, seq: event.seq, timestamp: event.timestamp });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
 });
 
 app.get('/api/lan-sync/history', (req, res) => {
+  const tenantId = getTenantFromReq(req);
   const sinceSeq = parseInt(req.query.sinceSeq, 10) || 0;
-  const events = syncEventsHistory.filter((e) => (e.seq || 0) > sinceSeq);
-  res.json({ events, latestSeq: currentSequence, latestTimestamp: Date.now() });
+  const events = syncEventsHistory.filter((e) => (e.seq || 0) > sinceSeq && (!e.tenantId || e.tenantId === tenantId));
+  res.json({ events, tenantId, latestSeq: currentSequence, latestTimestamp: Date.now() });
 });
 
 app.post('/api/lan-sync/reset', (req, res) => {
-  syncEventsHistory.length = 0;
-  currentSequence = 0;
-  res.json({ ok: true, reset: true });
+  const tenantId = getTenantFromReq(req);
+  for (let i = syncEventsHistory.length - 1; i >= 0; i--) {
+    if (syncEventsHistory[i].tenantId === tenantId) {
+      syncEventsHistory.splice(i, 1);
+    }
+  }
+  res.json({ ok: true, tenantId, reset: true });
 });
 
 // ─────────────────────────────────────────────────────────────
