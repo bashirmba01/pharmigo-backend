@@ -94,7 +94,27 @@ function computeSaasSignature(productCode, expHex, limitsHex, domainHash8) {
   return (combined % 0xffffff).toString(16).toUpperCase().padStart(6, '0');
 }
 
-function verifySaasLicenseKeyServer(keyInput, domain) {
+function defaultClientNameForProduct(domain, productCode = 'PHM') {
+  const prefix = (normalizeTenant(domain).split('.')[0] || 'CLIENT').toUpperCase();
+  const code = String(productCode || 'PHM').toUpperCase();
+  if (code === 'SCH' || code === 'MAD' || code === 'SCHOOL') return `${prefix} Institute`;
+  if (code === 'RES' || code === 'RESTAURANT') return `${prefix} Restaurant`;
+  if (code === 'SHP' || code === 'SHOPIGO') return `${prefix} Store`;
+  return `${prefix} Pharmacy`;
+}
+
+function isProductCodeCompatible(keyProductCode, expectedProduct) {
+  const k = String(keyProductCode || '').toUpperCase();
+  const e = String(expectedProduct || '').toUpperCase();
+  if (!e || k === 'ALL') return true;
+  const schoolCodes = new Set(['SCH', 'MAD', 'SCHOOL']);
+  const pharmCodes = new Set(['PHM', 'PHARMIGO']);
+  if (schoolCodes.has(e)) return schoolCodes.has(k);
+  if (pharmCodes.has(e)) return pharmCodes.has(k);
+  return k === e;
+}
+
+function verifySaasLicenseKeyServer(keyInput, domain, expectedProduct = '') {
   const cleanKey = String(keyInput || '').trim().toUpperCase();
   const parts = cleanKey.split('-');
 
@@ -102,7 +122,7 @@ function verifySaasLicenseKeyServer(keyInput, domain) {
     const months = cleanKey === 'PHARM-RENEW-1Y' ? 12 : 1;
     const exp = new Date();
     exp.setMonth(exp.getMonth() + months);
-    return { valid: true, expiresAt: exp, isLifetime: false, maxBranches: 50, maxCounters: 20, planTier: 'partner_enterprise', cleanKey };
+    return { valid: true, expiresAt: exp, isLifetime: false, maxBranches: 50, maxCounters: 20, planTier: 'partner_enterprise', productCode: expectedProduct || 'PHM', cleanKey };
   }
 
   // Format: MBA-SAAS-[PROD]-[EXPHEX]-[LIMITS]-[DOMAINHASH8]-[SIG]
@@ -113,8 +133,12 @@ function verifySaasLicenseKeyServer(keyInput, domain) {
     const keyDomainHash = parts[5];
     const keySig = parts[6];
 
-    if (productCode !== 'PHM' && productCode !== 'PHARMIGO' && productCode !== 'ALL') {
-      return { valid: false, message: `Product Mismatch: Key is for ${productCode}, not Pharmigo` };
+    const allowedProducts = new Set(['PHM', 'PHARMIGO', 'SCH', 'MAD', 'SCHOOL', 'RES', 'SHP', 'ALL']);
+    if (!allowedProducts.has(productCode)) {
+      return { valid: false, message: `Unsupported Product Code: ${productCode}` };
+    }
+    if (!isProductCodeCompatible(productCode, expectedProduct)) {
+      return { valid: false, message: `Product Mismatch: Key is for ${productCode}, not ${expectedProduct}` };
     }
 
     const expectedHash = computeDomainHash8(domain);
@@ -144,7 +168,8 @@ function verifySaasLicenseKeyServer(keyInput, domain) {
     const maxBranches = Math.max(1, (limits >> 8) & 0xff);
     const maxCounters = Math.max(1, limits & 0xff);
     const planTier = maxBranches > 1 ? 'partner_enterprise' : (maxCounters > 1 ? 'single_shop_cloud' : 'starter');
-    return { valid: true, expiresAt, isLifetime, maxBranches, maxCounters, planTier, cleanKey };
+    const normalizedProd = productCode === 'ALL' ? (expectedProduct || 'PHM') : productCode;
+    return { valid: true, expiresAt, isLifetime, maxBranches, maxCounters, planTier, productCode: normalizedProd, cleanKey };
   }
 
   // Legacy HWID-free universal format: PHARM-[EXPHEX]-[CHECK1]-[CHECK2]-[TAG]
@@ -468,10 +493,19 @@ app.get('/api/saas/status', async (req, res) => {
          VALUES ($1, $2, $3, 'unactivated', now())
          ON CONFLICT (domain) DO UPDATE SET last_seen_at = now()
          RETURNING *`,
-        [domain, domain.split('.')[0].toUpperCase() + ' Pharmacy', productCode]
+        [domain, defaultClientNameForProduct(domain, productCode), productCode]
       );
     } else {
-      await query(`UPDATE saas_domains SET last_seen_at = now() WHERE domain = $1`, [domain]).catch(() => {});
+      // Fix legacy placeholder name if domain is a School/Madrasa portal that was previously pinged without product awareness
+      const existingRow = result.rows[0];
+      if (productCode === 'SCH' && (existingRow.product_code !== 'SCH' || /Pharmacy$/i.test(existingRow.client_name || '')) && existingRow.status === 'unactivated') {
+        result = await query(
+          `UPDATE saas_domains SET product_code = 'SCH', client_name = $2, last_seen_at = now() WHERE domain = $1 RETURNING *`,
+          [domain, defaultClientNameForProduct(domain, 'SCH')]
+        ).catch(() => result);
+      } else {
+        await query(`UPDATE saas_domains SET last_seen_at = now() WHERE domain = $1`, [domain]).catch(() => {});
+      }
     }
 
     const row = result.rows[0];
@@ -497,7 +531,8 @@ app.get('/api/saas/status', async (req, res) => {
 app.post('/api/saas/start-trial', async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
-    const clientName = req.body?.clientName || (domain.split('.')[0].toUpperCase() + ' Pharmacy');
+    const productCode = String(req.body?.productCode || req.query?.product || 'PHM').toUpperCase();
+    const clientName = req.body?.clientName || defaultClientNameForProduct(domain, productCode);
     const existing = await query(`SELECT * FROM saas_domains WHERE domain = $1`, [domain]);
 
     if (existing.rows.length > 0) {
@@ -517,11 +552,11 @@ app.post('/api/saas/start-trial', async (req, res) => {
     const expDate = new Date(Date.now() + 7 * 86400 * 1000);
     const updated = await query(
       `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, expires_at, last_seen_at, updated_at)
-       VALUES ($1, $2, 'PHM', 'trial', 'partner_enterprise', $3, now(), now())
+       VALUES ($1, $2, $3, 'trial', 'partner_enterprise', $4, now(), now())
        ON CONFLICT (domain) DO UPDATE SET
-         status = 'trial', expires_at = $3, updated_at = now(), last_seen_at = now()
+         product_code = $3, status = 'trial', expires_at = $4, updated_at = now(), last_seen_at = now()
        RETURNING *`,
-      [domain, clientName, expDate.toISOString()]
+      [domain, clientName, productCode, expDate.toISOString()]
     );
 
     const row = updated.rows[0];
@@ -537,28 +572,31 @@ app.post('/api/saas/activate-key', async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
     const key = String(req.body?.key || '').trim();
-    const clientName = req.body?.clientName || (domain.split('.')[0].toUpperCase() + ' Pharmacy');
+    const expectedProduct = String(req.body?.productCode || req.query?.product || '').toUpperCase();
+    const clientName = req.body?.clientName || defaultClientNameForProduct(domain, expectedProduct || 'PHM');
 
-    const check = verifySaasLicenseKeyServer(key, domain);
+    const check = verifySaasLicenseKeyServer(key, domain, expectedProduct);
     if (!check.valid) {
       return res.status(400).json({ ok: false, message: check.message });
     }
 
+    const finalProd = check.productCode || expectedProduct || 'PHM';
     const updated = await query(
       `INSERT INTO saas_domains (domain, client_name, product_code, status, license_key, plan_tier, max_branches, max_counters, expires_at, last_seen_at, updated_at)
-       VALUES ($1, $2, 'PHM', 'active', $3, $4, $5, $6, $7, now(), now())
+       VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, now(), now())
        ON CONFLICT (domain) DO UPDATE SET
          client_name = COALESCE(NULLIF($2, ''), saas_domains.client_name),
+         product_code = $3,
          status = 'active',
-         license_key = $3,
-         plan_tier = $4,
-         max_branches = $5,
-         max_counters = $6,
-         expires_at = $7,
+         license_key = $4,
+         plan_tier = $5,
+         max_branches = $6,
+         max_counters = $7,
+         expires_at = $8,
          updated_at = now(),
          last_seen_at = now()
        RETURNING *`,
-      [domain, clientName, check.cleanKey, check.planTier, check.maxBranches, check.maxCounters, check.expiresAt.toISOString()]
+      [domain, clientName, finalProd, check.cleanKey, check.planTier, check.maxBranches, check.maxCounters, check.expiresAt.toISOString()]
     );
 
     const row = updated.rows[0];
@@ -667,7 +705,7 @@ app.post('/api/saas/admin/update', async (req, res) => {
          notes = COALESCE(NULLIF($9, ''), saas_domains.notes),
          updated_at = now()
        RETURNING *`,
-      [domain, clientName || domain.split('.')[0].toUpperCase() + ' Pharmacy', productCode.toUpperCase(), licenseKey, planTier, br, ct, expiresAt.toISOString(), notes]
+      [domain, clientName || defaultClientNameForProduct(domain, productCode), productCode.toUpperCase(), licenseKey, planTier, br, ct, expiresAt.toISOString(), notes]
     );
 
     const row = r.rows[0];
@@ -1553,31 +1591,93 @@ app.post('/api/restaurant/sync-batch', async (req, res) => {
 });
 
 // ─────────────────────────────────────────────────────────────
-// 14. SCHOOL & MADRASA ERP CLOUD SYNC APIS
+// 14. SCHOOL & MADRASA ERP CLOUD SYNC APIS (MULTI-TENANT ISOLATED)
 // ─────────────────────────────────────────────────────────────
 app.get('/api/school/sync', async (req, res) => {
   try {
-    const tenantId = req.query.tenant_id || 'default_school';
-    const [studentsRes, teachersRes, classesRes, feesRes, settingsRes] = await Promise.all([
-      query(`SELECT * FROM school_students WHERE tenant_id = $1 ORDER BY roll_number ASC LIMIT 1000`, [tenantId]),
-      query(`SELECT * FROM school_teachers WHERE tenant_id = $1 ORDER BY name ASC`, [tenantId]),
-      query(`SELECT * FROM school_classes WHERE tenant_id = $1 ORDER BY name ASC`, [tenantId]),
-      query(`SELECT * FROM school_fees WHERE tenant_id = $1 ORDER BY id DESC LIMIT 500`, [tenantId]),
-      query(`SELECT * FROM school_settings WHERE tenant_id = $1`, [tenantId]),
-    ]);
+    const rawTenant = req.query?.tenant || req.query?.tenant_id || req.query?.domain || req.headers['x-tenant-id'] || 'school.mbasofthub.com';
+    const tenantId = normalizeTenant(rawTenant);
+
+    const storeRows = await query(
+      `SELECT table_key, data, updated_at FROM school_sync_store WHERE tenant_id = $1`,
+      [tenantId]
+    ).catch(() => ({ rows: [] }));
+
+    const data = {};
+    for (const row of storeRows.rows || []) {
+      if (row.table_key && row.data !== undefined) {
+        data[row.table_key] = row.data;
+      }
+    }
+
+    // Include structured legacy rows only if requested tenant matches default_school or school.mbasofthub.com and store is empty
+    if (Object.keys(data).length === 0) {
+      const [studentsRes, teachersRes, classesRes, feesRes, settingsRes] = await Promise.all([
+        query(`SELECT * FROM school_students WHERE tenant_id = $1 ORDER BY roll_number ASC LIMIT 1000`, [tenantId]).catch(() => ({ rows: [] })),
+        query(`SELECT * FROM school_teachers WHERE tenant_id = $1 ORDER BY name ASC`, [tenantId]).catch(() => ({ rows: [] })),
+        query(`SELECT * FROM school_classes WHERE tenant_id = $1 ORDER BY name ASC`, [tenantId]).catch(() => ({ rows: [] })),
+        query(`SELECT * FROM school_fees WHERE tenant_id = $1 ORDER BY id DESC LIMIT 500`, [tenantId]).catch(() => ({ rows: [] })),
+        query(`SELECT * FROM school_settings WHERE tenant_id = $1`, [tenantId]).catch(() => ({ rows: [] })),
+      ]);
+
+      return res.json({
+        ok: true,
+        tenantId,
+        data,
+        students: studentsRes.rows,
+        teachers: teachersRes.rows,
+        classes: classesRes.rows,
+        fees: feesRes.rows,
+        settings: settingsRes.rows.reduce((acc, row) => {
+          acc[row.key] = row.value;
+          return acc;
+        }, {}),
+      });
+    }
 
     res.json({
       ok: true,
       tenantId,
-      students: studentsRes.rows,
-      teachers: teachersRes.rows,
-      classes: classesRes.rows,
-      fees: feesRes.rows,
-      settings: settingsRes.rows.reduce((acc, row) => {
-        acc[row.key] = row.value;
-        return acc;
-      }, {}),
+      data,
     });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/school/update', async (req, res) => {
+  try {
+    const rawTenant = req.query?.tenant || req.query?.tenant_id || req.query?.domain || req.headers['x-tenant-id'] || req.body?.tenant_id || 'school.mbasofthub.com';
+    const tenantId = normalizeTenant(rawTenant);
+    const { table, data, tables } = req.body || {};
+
+    const entries = [];
+    if (tables && typeof tables === 'object') {
+      for (const [k, v] of Object.entries(tables)) {
+        entries.push([k, v]);
+      }
+    } else if (table) {
+      entries.push([table, data]);
+    } else {
+      return res.status(400).json({ ok: false, error: 'table or tables object is required' });
+    }
+
+    for (const [tblKey, tblVal] of entries) {
+      if (tblVal === null) {
+        await query(`DELETE FROM school_sync_store WHERE tenant_id = $1 AND table_key = $2`, [tenantId, tblKey]);
+      } else {
+        await query(
+          `INSERT INTO school_sync_store (tenant_id, table_key, data, updated_at)
+           VALUES ($1, $2, $3::jsonb, now())
+           ON CONFLICT (tenant_id, table_key) DO UPDATE SET
+             data = EXCLUDED.data,
+             updated_at = now()`,
+          [tenantId, tblKey, JSON.stringify(tblVal)]
+        );
+      }
+    }
+
+    res.json({ ok: true, tenantId, updatedTables: entries.map(([k]) => k) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1585,7 +1685,9 @@ app.get('/api/school/sync', async (req, res) => {
 
 app.post('/api/school/sync-batch', async (req, res) => {
   try {
-    const { tenant_id = 'default_school', students = [], fees = [], settings } = req.body;
+    const rawTenant = req.query?.tenant || req.query?.tenant_id || req.headers['x-tenant-id'] || req.body?.tenant_id || 'school.mbasofthub.com';
+    const tenant_id = normalizeTenant(rawTenant);
+    const { students = [], fees = [], settings } = req.body;
     let savedStudents = 0;
     let savedFees = 0;
 

@@ -531,6 +531,18 @@ export async function initSchema() {
     console.warn('Sync store tenant migration warning:', migErr.message);
   }
 
+  // --- School & Madrasa Cloud Synchronization Store (Multi-Tenant Isolated by Domain/Tenant) ---
+  await query(`
+    CREATE TABLE IF NOT EXISTS school_sync_store (
+      id serial PRIMARY KEY,
+      tenant_id text NOT NULL DEFAULT 'school.mbasofthub.com',
+      table_key text NOT NULL,
+      data jsonb,
+      updated_at timestamptz DEFAULT now(),
+      UNIQUE(tenant_id, table_key)
+    )
+  `);
+
   // --- Cloud SaaS Domain Registry & Subscription Control Table ---
   await query(`
     CREATE TABLE IF NOT EXISTS saas_domains (
