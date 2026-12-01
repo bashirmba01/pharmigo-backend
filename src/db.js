@@ -1,6 +1,7 @@
 // PostgreSQL connection pool
 import 'dotenv/config';
 import pg from 'pg';
+import { initDesktopLicensingSchema } from './desktop_licensing.js';
 const { Pool } = pg;
 
 if (!process.env.DATABASE_URL) {
@@ -563,5 +564,6 @@ export async function initSchema() {
     )
   `);
 
-  console.log('✅ Master Schema Initialized: Pharmigo Multi-Tenant SaaS, Restaurant, School & Shoppigo Active');
+  await initDesktopLicensingSchema(query);
+  console.log('✅ Master Schema Initialized: Pharmigo Multi-Tenant SaaS, Restaurant, School, Shoppigo & MBA Desktop Licensing Active');
 }

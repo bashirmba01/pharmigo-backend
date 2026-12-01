@@ -5,7 +5,13 @@ import os from 'os';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { query, initSchema } from './db.js';
+import { mountDesktopAndAdminRoutes } from './desktop_licensing.js';
+
+const __filename_idx = fileURLToPath(import.meta.url);
+const __dirname_idx = path.dirname(__filename_idx);
 
 const app = express();
 const PORT = process.env.PORT || 4001;
@@ -262,7 +268,18 @@ function evaluateSaasRow(row) {
 
 function isMasterAuthorized(req) {
   const token = req.headers['x-mba-secret'] || req.body?.secret || req.query?.secret || '';
-  return token === MBA_MASTER_SECRET || token === 'mba786';
+  if (token === MBA_MASTER_SECRET || token === 'mba786') return true;
+  const authHeader = String(req.headers['authorization'] || '');
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (bearer) {
+    try {
+      const dec = jwt.verify(bearer, JWT_SECRET);
+      if (dec && dec.role === 'mba_super_admin') return true;
+    } catch {
+      /* ignore invalid bearer token */
+    }
+  }
+  return false;
 }
 
 // Auth Middleware (optional for public routes)
@@ -1841,6 +1858,14 @@ app.post('/api/shopigo/sync-batch', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// ─────────────────────────────────────────────────────────────
+// 7. MBA SOFTHUB DESKTOP HWID TRIAL/LICENSE V2 + ADMIN DASHBOARD
+// ─────────────────────────────────────────────────────────────
+mountDesktopAndAdminRoutes(app, { query, jwtSecret: JWT_SECRET });
+const adminPublicDir = path.resolve(__dirname_idx, '..', 'public', 'admin');
+app.get('/admin', (_req, res) => res.sendFile(path.join(adminPublicDir, 'index.html')));
+app.use('/admin', express.static(adminPublicDir));
 
 // Start Server
 async function start() {
