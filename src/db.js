@@ -282,6 +282,7 @@ export async function initSchema() {
   await query(`
     CREATE TABLE IF NOT EXISTS restaurant_orders (
       id serial PRIMARY KEY,
+      tenant_id text NOT NULL DEFAULT 'restaurant.mbasofthub.com',
       order_id text UNIQUE NOT NULL,
       order_number text NOT NULL,
       kot_number int,
@@ -353,11 +354,18 @@ export async function initSchema() {
   await query(`
     CREATE TABLE IF NOT EXISTS restaurant_settings (
       id serial PRIMARY KEY,
+      tenant_id text NOT NULL DEFAULT 'restaurant.mbasofthub.com',
       key text UNIQUE NOT NULL,
       value jsonb,
       updated_at timestamptz DEFAULT now()
     )
   `);
+
+  // Ensure tenant_id exists on pre-existing Restaurant tables for multi-tenant SaaS isolation
+  await query(`ALTER TABLE restaurant_orders ADD COLUMN IF NOT EXISTS tenant_id text NOT NULL DEFAULT 'restaurant.mbasofthub.com'`).catch(() => {});
+  await query(`ALTER TABLE restaurant_menu_items ADD COLUMN IF NOT EXISTS tenant_id text NOT NULL DEFAULT 'restaurant.mbasofthub.com'`).catch(() => {});
+  await query(`ALTER TABLE restaurant_tables ADD COLUMN IF NOT EXISTS tenant_id text NOT NULL DEFAULT 'restaurant.mbasofthub.com'`).catch(() => {});
+  await query(`ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS tenant_id text NOT NULL DEFAULT 'restaurant.mbasofthub.com'`).catch(() => {});
 
   // --- School & Madrasa ERP Hybrid Tables ---
   await query(`

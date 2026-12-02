@@ -104,7 +104,7 @@ function defaultClientNameForProduct(domain, productCode = 'PHM') {
   const prefix = (normalizeTenant(domain).split('.')[0] || 'CLIENT').toUpperCase();
   const code = String(productCode || 'PHM').toUpperCase();
   if (code === 'SCH' || code === 'MAD' || code === 'SCHOOL') return `${prefix} Institute`;
-  if (code === 'RES' || code === 'RESTAURANT') return `${prefix} Restaurant`;
+  if (code === 'RES' || code === 'HOS' || code === 'RESTAURANT' || code === 'HOSPITALITY') return `${prefix} Hotel & Restaurant`;
   if (code === 'SHP' || code === 'SHOPIGO') return `${prefix} Store`;
   return `${prefix} Pharmacy`;
 }
@@ -115,8 +115,10 @@ function isProductCodeCompatible(keyProductCode, expectedProduct) {
   if (!e || k === 'ALL') return true;
   const schoolCodes = new Set(['SCH', 'MAD', 'SCHOOL']);
   const pharmCodes = new Set(['PHM', 'PHARMIGO']);
+  const hosCodes = new Set(['HOS', 'RES', 'RESTAURANT', 'HOSPITALITY']);
   if (schoolCodes.has(e)) return schoolCodes.has(k);
   if (pharmCodes.has(e)) return pharmCodes.has(k);
+  if (hosCodes.has(e)) return hosCodes.has(k);
   return k === e;
 }
 
@@ -483,8 +485,28 @@ app.get(['/api/license/cloud-status', '/api/license/check'], async (req, res) =>
       }
     }
 
-    const hwid = (req.query.hwid || '').toUpperCase();
-    const result = await query(`SELECT * FROM licenses WHERE machine_hwid = $1 LIMIT 1`, [hwid]);
+    const hwidRaw = String(req.query.hwid || '').trim().toUpperCase();
+    const hwid8 = hwidRaw.replace(/[^A-Z0-9]/g, '').slice(-8);
+    if (hwid8) {
+      const legRes = await query(
+        `SELECT * FROM mba_legacy_hwid_keys WHERE hwid_short = $1 OR license_key = $2 ORDER BY updated_at DESC LIMIT 1`,
+        [hwid8, hwidRaw]
+      ).catch(() => ({ rows: [] }));
+      if (legRes.rows.length > 0) {
+        const lr = legRes.rows[0];
+        return res.json({
+          ok: true,
+          mode: 'legacy',
+          status: lr.status,
+          licenseKey: lr.license_key,
+          clientName: lr.customer_name,
+          expiresAt: lr.expires_at,
+          license: lr,
+        });
+      }
+    }
+
+    const result = await query(`SELECT * FROM licenses WHERE machine_hwid = $1 OR machine_hwid = $2 LIMIT 1`, [hwidRaw, hwid8]);
     if (result.rows.length > 0) {
       res.json({ ok: true, status: result.rows[0].status, license: result.rows[0] });
     } else {
@@ -659,15 +681,30 @@ app.get('/api/saas/domains', async (req, res) => {
   }
 });
 
-// 5. Master Keygen Admin: Activate / Extend / Revoke / Delete Any Cloud SaaS Domain
+// 5. Master Keygen Admin: Approve / Trial / Activate / Extend / Revoke / Delete Any Cloud SaaS Domain
 app.post('/api/saas/admin/update', async (req, res) => {
   if (!isMasterAuthorized(req)) {
     return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
   }
   try {
-    const { action, domain: rawDomain, clientName, productCode = 'PHM', durationMonths = 12, customExpiry, branches = 50, counters = 20, notes = '' } = req.body || {};
+    const {
+      action,
+      domain: rawDomain,
+      clientName,
+      productCode = 'PHM',
+      durationMonths = 12,
+      customExpiry,
+      branches = 50,
+      counters = 20,
+      amountUsd = 0,
+      amountPkr = 0,
+      paymentMethod = 'JazzCash',
+      notes = '',
+    } = req.body || {};
     const domain = normalizeTenant(rawDomain);
     if (!domain) return res.status(400).json({ ok: false, error: 'domain is required' });
+    const cleanProd = String(productCode || 'PHM').toUpperCase();
+    const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
 
     if (action === 'revoke') {
       const r = await query(
@@ -675,8 +712,12 @@ app.post('/api/saas/admin/update', async (req, res) => {
          VALUES ($1, $2, $3, 'revoked', $4, now())
          ON CONFLICT (domain) DO UPDATE SET status = 'revoked', notes = COALESCE(NULLIF($4, ''), saas_domains.notes), updated_at = now()
          RETURNING *`,
-        [domain, clientName || domain, productCode, notes || 'Revoked by MBA Software Hub']
+        [domain, clientName || domain, cleanProd, notes || 'Revoked by MBA SoftHub']
       );
+      await query(
+        `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, details) VALUES ($1, 'saas_revoked', $2, $3, $4::jsonb)`,
+        [cleanProd, domain, ipAddr, JSON.stringify({ notes })]
+      ).catch(() => {});
       return res.json({ ok: true, message: `Domain "${domain}" REVOKED across all devices!`, domain: r.rows[0] });
     }
 
@@ -685,7 +726,38 @@ app.post('/api/saas/admin/update', async (req, res) => {
       return res.json({ ok: true, message: `Domain record "${domain}" removed from registry.` });
     }
 
-    // Default / 'activate': Generate signed MBA-SAAS key & set ACTIVE
+    if (action === 'approve_trial') {
+      const expDate = new Date(Date.now() + 7 * 86400 * 1000);
+      const br = parseInt(branches, 10) || 50;
+      const ct = parseInt(counters, 10) || 20;
+      const r = await query(
+        `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, max_branches, max_counters, expires_at, notes, updated_at)
+         VALUES ($1, $2, $3, 'trial', 'partner_enterprise', $4, $5, $6, $7, now())
+         ON CONFLICT (domain) DO UPDATE SET
+           client_name = COALESCE(NULLIF($2, ''), saas_domains.client_name),
+           product_code = $3,
+           status = 'trial',
+           max_branches = $4,
+           max_counters = $5,
+           expires_at = $6,
+           notes = COALESCE(NULLIF($7, ''), saas_domains.notes),
+           updated_at = now()
+         RETURNING *`,
+        [domain, clientName || defaultClientNameForProduct(domain, cleanProd), cleanProd, br, ct, expDate.toISOString(), notes || '7-Day Trial approved by Admin']
+      );
+      await query(
+        `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, details) VALUES ($1, 'saas_trial_approved', $2, $3, $4::jsonb)`,
+        [cleanProd, domain, ipAddr, JSON.stringify({ days: 7 })]
+      ).catch(() => {});
+      const row = r.rows[0];
+      return res.json({
+        ok: true,
+        message: `Domain "${domain}" approved for 7-Day Free SaaS Trial!`,
+        record: { ...row, ...evaluateSaasRow(row) },
+      });
+    }
+
+    // Default / 'activate' / 'approve': Generate signed MBA-SAAS key & set ACTIVE
     let expHex = 'FFFF';
     let expiresAt = new Date('2099-12-31T23:59:59Z');
     if (String(durationMonths) !== '999' && customExpiry !== 'lifetime') {
@@ -703,9 +775,10 @@ app.post('/api/saas/admin/update', async (req, res) => {
     const ct = parseInt(counters, 10) || 20;
     const limitsHex = (((br & 0xff) << 8) | (ct & 0xff)).toString(16).toUpperCase().padStart(4, '0');
     const domainHash8 = computeDomainHash8(domain);
-    const sig = computeSaasSignature(productCode, expHex, limitsHex, domainHash8);
-    const licenseKey = `MBA-SAAS-${productCode.toUpperCase()}-${expHex}-${limitsHex}-${domainHash8}-${sig}`;
+    const sig = computeSaasSignature(cleanProd, expHex, limitsHex, domainHash8);
+    const licenseKey = `MBA-SAAS-${cleanProd}-${expHex}-${limitsHex}-${domainHash8}-${sig}`;
     const planTier = br > 1 ? 'partner_enterprise' : (ct > 1 ? 'single_shop_cloud' : 'starter');
+    const finalClient = clientName || defaultClientNameForProduct(domain, cleanProd);
 
     const r = await query(
       `INSERT INTO saas_domains (domain, client_name, product_code, status, license_key, plan_tier, max_branches, max_counters, expires_at, notes, updated_at)
@@ -722,8 +795,21 @@ app.post('/api/saas/admin/update', async (req, res) => {
          notes = COALESCE(NULLIF($9, ''), saas_domains.notes),
          updated_at = now()
        RETURNING *`,
-      [domain, clientName || defaultClientNameForProduct(domain, productCode), productCode.toUpperCase(), licenseKey, planTier, br, ct, expiresAt.toISOString(), notes]
+      [domain, finalClient, cleanProd, licenseKey, planTier, br, ct, expiresAt.toISOString(), notes]
     );
+
+    if (Number(amountUsd) > 0 || Number(amountPkr) > 0) {
+      await query(
+        `INSERT INTO mba_payments (product_code, customer_name, license_key, amount_usd, amount_pkr, payment_method, status, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, 'paid', $7)`,
+        [cleanProd, finalClient, licenseKey, Number(amountUsd) || 0, Number(amountPkr) || 0, String(paymentMethod || 'JazzCash'), `SaaS Domain: ${domain}${notes ? ' · ' + notes : ''}`]
+      ).catch(() => {});
+    }
+
+    await query(
+      `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, details) VALUES ($1, 'saas_approved', $2, $3, $4::jsonb)`,
+      [cleanProd, domain, ipAddr, JSON.stringify({ licenseKey, durationMonths })]
+    ).catch(() => {});
 
     const row = r.rows[0];
     res.json({
@@ -1452,15 +1538,17 @@ app.post('/api/lan-sync/reset', (req, res) => {
 // ─────────────────────────────────────────────────────────────
 app.get('/api/restaurant/sync', async (req, res) => {
   try {
+    const tenantId = resolveTenantId(req, 'restaurant.mbasofthub.com');
     const [ordersRes, menuRes, tablesRes, settingsRes] = await Promise.all([
-      query(`SELECT * FROM restaurant_orders ORDER BY id DESC LIMIT 500`),
-      query(`SELECT * FROM restaurant_menu_items WHERE is_available = true ORDER BY name ASC`),
-      query(`SELECT * FROM restaurant_tables ORDER BY table_number ASC`),
-      query(`SELECT * FROM restaurant_settings`),
+      query(`SELECT * FROM restaurant_orders WHERE tenant_id = $1 ORDER BY id DESC LIMIT 500`, [tenantId]),
+      query(`SELECT * FROM restaurant_menu_items WHERE tenant_id = $1 AND is_available = true ORDER BY name ASC`, [tenantId]),
+      query(`SELECT * FROM restaurant_tables WHERE tenant_id = $1 ORDER BY table_number ASC`, [tenantId]),
+      query(`SELECT * FROM restaurant_settings WHERE tenant_id = $1`, [tenantId]),
     ]);
 
     res.json({
       ok: true,
+      tenantId,
       orders: ordersRes.rows.map(o => ({
         id: o.order_id,
         orderNumber: o.order_number,
@@ -1531,6 +1619,7 @@ app.get('/api/restaurant/sync', async (req, res) => {
 
 app.post('/api/restaurant/orders', async (req, res) => {
   try {
+    const tenantId = resolveTenantId(req, 'restaurant.mbasofthub.com');
     const o = req.body;
     if (!o.id || !o.orderNumber) {
       return res.status(400).json({ error: 'order id and orderNumber required' });
@@ -1538,14 +1627,15 @@ app.post('/api/restaurant/orders', async (req, res) => {
 
     await query(`
       INSERT INTO restaurant_orders (
-        order_id, order_number, kot_number, order_type, table_id, table_number,
+        tenant_id, order_id, order_number, kot_number, order_type, table_id, table_number,
         room_number, customer_name, customer_phone, delivery_address, delivery_location_url,
         rider_id, rider_name, waiter_id, waiter_name, waiter_commission, items,
         subtotal, discount, tax_amount, service_charges, delivery_fee, total_amount,
         payment_method, payment_status, status, timestamp
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
       ON CONFLICT (order_id) DO UPDATE SET
+        tenant_id = EXCLUDED.tenant_id,
         payment_status = EXCLUDED.payment_status,
         payment_method = EXCLUDED.payment_method,
         status = EXCLUDED.status,
@@ -1553,7 +1643,7 @@ app.post('/api/restaurant/orders', async (req, res) => {
         rider_id = EXCLUDED.rider_id,
         rider_name = EXCLUDED.rider_name
     `, [
-      o.id, o.orderNumber, o.kotNumber || null, o.orderType || 'dine_in',
+      tenantId, o.id, o.orderNumber, o.kotNumber || null, o.orderType || 'dine_in',
       o.tableId || null, o.tableNumber || null, o.roomNumber || null,
       o.customerName || null, o.customerPhone || null, o.deliveryAddress || null,
       o.deliveryLocationUrl || null, o.riderId || null, o.riderName || null,
@@ -1564,7 +1654,7 @@ app.post('/api/restaurant/orders', async (req, res) => {
       o.status || 'kot_printed', o.timestamp || new Date().toISOString()
     ]);
 
-    res.json({ ok: true, saved: o.id });
+    res.json({ ok: true, tenantId, saved: o.id });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1572,6 +1662,7 @@ app.post('/api/restaurant/orders', async (req, res) => {
 
 app.post('/api/restaurant/sync-batch', async (req, res) => {
   try {
+    const tenantId = resolveTenantId(req, 'restaurant.mbasofthub.com');
     const { orders = [] } = req.body;
     let savedOrders = 0;
 
@@ -1579,16 +1670,16 @@ app.post('/api/restaurant/sync-batch', async (req, res) => {
       if (!o.id || !o.orderNumber) continue;
       await query(`
         INSERT INTO restaurant_orders (
-          order_id, order_number, kot_number, order_type, table_id, table_number,
+          tenant_id, order_id, order_number, kot_number, order_type, table_id, table_number,
           room_number, customer_name, customer_phone, delivery_address, delivery_location_url,
           rider_id, rider_name, waiter_id, waiter_name, waiter_commission, items,
           subtotal, discount, tax_amount, service_charges, delivery_fee, total_amount,
           payment_method, payment_status, status, timestamp
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
         ON CONFLICT (order_id) DO NOTHING
       `, [
-        o.id, o.orderNumber, o.kotNumber || null, o.orderType || 'dine_in',
+        tenantId, o.id, o.orderNumber, o.kotNumber || null, o.orderType || 'dine_in',
         o.tableId || null, o.tableNumber || null, o.roomNumber || null,
         o.customerName || null, o.customerPhone || null, o.deliveryAddress || null,
         o.deliveryLocationUrl || null, o.riderId || null, o.riderName || null,
@@ -1601,7 +1692,7 @@ app.post('/api/restaurant/sync-batch', async (req, res) => {
       savedOrders++;
     }
 
-    res.json({ ok: true, synced: { orders: savedOrders } });
+    res.json({ ok: true, tenantId, synced: { orders: savedOrders } });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
