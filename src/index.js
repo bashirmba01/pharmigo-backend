@@ -104,8 +104,11 @@ function defaultClientNameForProduct(domain, productCode = 'PHM') {
   const prefix = (normalizeTenant(domain).split('.')[0] || 'CLIENT').toUpperCase();
   const code = String(productCode || 'PHM').toUpperCase();
   if (code === 'SCH' || code === 'MAD' || code === 'SCHOOL') return `${prefix} Institute`;
-  if (code === 'RES' || code === 'HOS' || code === 'RESTAURANT' || code === 'HOSPITALITY') return `${prefix} Hotel & Restaurant`;
+  if (code === 'RES' || code === 'HOS' || code === 'HOT' || code === 'RESTAURANT' || code === 'HOSPITALITY') return `${prefix} Hotel & Restaurant`;
   if (code === 'SHP' || code === 'SHOPIGO') return `${prefix} Store`;
+  if (code === 'BAG') return `${prefix} BagPrint Unit`;
+  if (code === 'CHK') return `${prefix} Flour Mill`;
+  if (code === 'PAI') return `${prefix} Paigham Studio`;
   return `${prefix} Pharmacy`;
 }
 
@@ -115,10 +118,12 @@ function isProductCodeCompatible(keyProductCode, expectedProduct) {
   if (!e || k === 'ALL') return true;
   const schoolCodes = new Set(['SCH', 'MAD', 'SCHOOL']);
   const pharmCodes = new Set(['PHM', 'PHARMIGO']);
-  const hosCodes = new Set(['HOS', 'RES', 'RESTAURANT', 'HOSPITALITY']);
+  const hosCodes = new Set(['HOS', 'HOT', 'RES', 'RESTAURANT', 'HOSPITALITY']);
+  const shpCodes = new Set(['SHP', 'SHOPIGO']);
   if (schoolCodes.has(e)) return schoolCodes.has(k);
   if (pharmCodes.has(e)) return pharmCodes.has(k);
   if (hosCodes.has(e)) return hosCodes.has(k);
+  if (shpCodes.has(e)) return shpCodes.has(k);
   return k === e;
 }
 
@@ -141,7 +146,11 @@ function verifySaasLicenseKeyServer(keyInput, domain, expectedProduct = '') {
     const keyDomainHash = parts[5];
     const keySig = parts[6];
 
-    const allowedProducts = new Set(['PHM', 'PHARMIGO', 'SCH', 'MAD', 'SCHOOL', 'RES', 'SHP', 'ALL']);
+    const allowedProducts = new Set([
+      'PHM', 'PHARMIGO', 'SCH', 'MAD', 'SCHOOL',
+      'RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY',
+      'SHP', 'SHOPIGO', 'CHK', 'GAR', 'GRO', 'RET', 'SRV', 'BAG', 'PAI', 'ALL',
+    ]);
     if (!allowedProducts.has(productCode)) {
       return { valid: false, message: `Unsupported Product Code: ${productCode}` };
     }
@@ -429,10 +438,63 @@ app.get('/api/licenses', async (req, res) => {
 
 app.post('/api/licenses/validate', async (req, res) => {
   try {
-    const { license_key, hwid } = req.body;
-    if (!license_key) return res.status(400).json({ error: 'License key is required' });
+    const rawKey = String(req.body?.license_key || '').trim().toUpperCase();
+    const rawHwid = String(req.body?.hwid || '').trim().toUpperCase();
+    const hwid8 = rawHwid.replace(/[^A-Z0-9]/g, '').slice(-8);
+    if (!rawKey) return res.status(400).json({ error: 'License key is required' });
 
-    const result = await query(`SELECT * FROM licenses WHERE license_key = $1`, [license_key]);
+    const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
+    const country = String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || 'PK').trim().toUpperCase().slice(0, 8);
+
+    // 1. Check D:\school Legacy HWID Keygen table (MBA-*)
+    const legRes = await query(`SELECT * FROM mba_legacy_hwid_keys WHERE license_key = $1 LIMIT 1`, [rawKey]).catch(() => ({ rows: [] }));
+    if (legRes.rows.length > 0) {
+      const lic = legRes.rows[0];
+      if (lic.status !== 'active') {
+        return res.status(403).json({ ok: false, valid: false, message: `License is ${lic.status}` });
+      }
+      if (lic.expires_at && new Date(lic.expires_at).getTime() < Date.now()) {
+        return res.status(403).json({ ok: false, valid: false, message: 'License has expired' });
+      }
+      if (lic.hwid_short && hwid8 && lic.hwid_short !== 'ANYPC' && lic.hwid_short !== hwid8) {
+        return res.status(403).json({ ok: false, valid: false, message: `Hardware ID mismatch (${lic.hwid_short} vs ${hwid8})` });
+      }
+      await query(`UPDATE mba_legacy_hwid_keys SET updated_at = now() WHERE id = $1`, [lic.id]).catch(() => {});
+      await query(
+        `INSERT INTO mba_activity_logs (product_code, event_type, hwid_hash, ip_address, country, details) VALUES ($1, 'legacy_validated', $2, $3, $4, $5::jsonb)`,
+        [lic.product_code || 'PHM', rawHwid || hwid8, ipAddr, country, JSON.stringify({ license_key: rawKey })]
+      ).catch(() => {});
+      return res.json({ ok: true, valid: true, source: 'legacy', license: lic, tier: lic.product_code, expires_at: lic.expires_at });
+    }
+
+    // 2. Check V2 Desktop Ed25519 Licenses table (MBASH-*)
+    const v2Res = await query(`SELECT * FROM mba_desktop_licenses WHERE license_key = $1 LIMIT 1`, [rawKey]).catch(() => ({ rows: [] }));
+    if (v2Res.rows.length > 0) {
+      const v2 = v2Res.rows[0];
+      if (v2.status !== 'active') {
+        return res.status(403).json({ ok: false, valid: false, message: `License is ${v2.status}` });
+      }
+      if (v2.expires_at && new Date(v2.expires_at).getTime() < Date.now()) {
+        return res.status(403).json({ ok: false, valid: false, message: 'License has expired' });
+      }
+      const bound = Array.isArray(v2.bound_hwids) ? [...v2.bound_hwids] : [];
+      const hwidNorm = rawHwid || hwid8;
+      if (hwidNorm && !bound.includes(hwidNorm)) {
+        if (bound.length >= (v2.max_pcs || 1)) {
+          return res.status(403).json({ ok: false, valid: false, message: `License bound to ${bound.length}/${v2.max_pcs || 1} PC(s).` });
+        }
+        bound.push(hwidNorm);
+        await query(`UPDATE mba_desktop_licenses SET bound_hwids = $1::jsonb, updated_at = now() WHERE id = $2`, [JSON.stringify(bound), v2.id]).catch(() => {});
+      }
+      await query(
+        `INSERT INTO mba_activity_logs (product_code, event_type, hwid_hash, ip_address, country, details) VALUES ($1, 'v2_validated', $2, $3, $4, $5::jsonb)`,
+        [v2.product_code || 'BADUB', rawHwid || hwid8, ipAddr, country, JSON.stringify({ license_key: rawKey })]
+      ).catch(() => {});
+      return res.json({ ok: true, valid: true, source: 'v2', license: v2, tier: v2.plan_name || v2.product_code, expires_at: v2.expires_at });
+    }
+
+    // 3. Fallback: classic licenses table
+    const result = await query(`SELECT * FROM licenses WHERE license_key = $1`, [rawKey]);
     if (result.rows.length === 0) {
       return res.status(404).json({ ok: false, valid: false, message: 'Invalid License Key' });
     }
@@ -447,9 +509,9 @@ app.post('/api/licenses/validate', async (req, res) => {
     }
 
     // Bind HWID if empty
-    if (!lic.machine_hwid && hwid) {
-      await query(`UPDATE licenses SET machine_hwid = $1, activated_at = now() WHERE id = $2`, [hwid, lic.id]);
-      lic.machine_hwid = hwid;
+    if (!lic.machine_hwid && rawHwid) {
+      await query(`UPDATE licenses SET machine_hwid = $1, activated_at = now() WHERE id = $2`, [rawHwid, lic.id]);
+      lic.machine_hwid = rawHwid;
     }
 
     res.json({
@@ -518,40 +580,67 @@ app.get(['/api/license/cloud-status', '/api/license/check'], async (req, res) =>
 });
 
 // ── CLOUD SAAS DOMAIN PORTAL LICENSING & ADMIN CONTROL ──
-// 1. Public Portal Check (Called by web/mobile SaaS clients on any device)
-app.get('/api/saas/status', async (req, res) => {
+// 1. Public Portal Check + Live Heartbeat (Called by web/mobile SaaS clients on any device)
+async function handleSaasStatusOrHeartbeat(req, res) {
   try {
-    const domain = normalizeTenant(req.query.domain || req.query.tenant || req.headers['x-tenant-id']);
-    const productCode = String(req.query.product || 'PHM').toUpperCase();
+    const domain = normalizeTenant(req.query.domain || req.query.tenant || req.body?.domain || req.headers['x-tenant-id']);
+    const productCode = String(req.query.product || req.body?.productCode || req.body?.product || 'PHM').toUpperCase();
+    const clientApp = String(req.query.app || req.body?.app || '').trim().slice(0, 64);
+    const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
+    const country = String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || 'PK').trim().toUpperCase().slice(0, 8);
+
     let result = await query(`SELECT * FROM saas_domains WHERE domain = $1`, [domain]);
+    const nowMs = Date.now();
+    let shouldLogHeartbeat = false;
+    let eventName = 'saas_heartbeat';
 
     if (result.rows.length === 0) {
-      // Auto-register first visit so Admin sees this domain in MBA License Master immediately
+      // Auto-register first visit so Admin sees this domain in Command Center immediately
       result = await query(
-        `INSERT INTO saas_domains (domain, client_name, product_code, status, last_seen_at)
-         VALUES ($1, $2, $3, 'unactivated', now())
-         ON CONFLICT (domain) DO UPDATE SET last_seen_at = now()
+        `INSERT INTO saas_domains (domain, client_name, product_code, status, last_ip, last_country, ping_count, client_app, last_seen_at)
+         VALUES ($1, $2, $3, 'unactivated', $4, $5, 1, $6, now())
+         ON CONFLICT (domain) DO UPDATE SET last_seen_at = now(), last_ip = $4, last_country = $5, ping_count = COALESCE(saas_domains.ping_count, 0) + 1
          RETURNING *`,
-        [domain, defaultClientNameForProduct(domain, productCode), productCode]
+        [domain, defaultClientNameForProduct(domain, productCode), productCode, ipAddr, country, clientApp]
       );
+      shouldLogHeartbeat = true;
+      eventName = 'saas_portal_registered';
     } else {
-      // Fix legacy placeholder name if domain is a School/Madrasa portal that was previously pinged without product awareness
       const existingRow = result.rows[0];
-      if (productCode === 'SCH' && (existingRow.product_code !== 'SCH' || /Pharmacy$/i.test(existingRow.client_name || '')) && existingRow.status === 'unactivated') {
+      const prevSeenMs = existingRow.last_seen_at ? new Date(existingRow.last_seen_at).getTime() : 0;
+      if (!prevSeenMs || nowMs - prevSeenMs > 15 * 60 * 1000) {
+        shouldLogHeartbeat = true;
+      }
+      const isWrongUnactivatedName =
+        existingRow.status === 'unactivated' &&
+        (existingRow.product_code !== productCode || /Pharmacy$/i.test(existingRow.client_name || '')) &&
+        productCode !== 'PHM';
+      if (isWrongUnactivatedName) {
         result = await query(
-          `UPDATE saas_domains SET product_code = 'SCH', client_name = $2, last_seen_at = now() WHERE domain = $1 RETURNING *`,
-          [domain, defaultClientNameForProduct(domain, 'SCH')]
+          `UPDATE saas_domains SET product_code = $2, client_name = $3, last_ip = $4, last_country = $5, ping_count = COALESCE(ping_count, 0) + 1, client_app = COALESCE(NULLIF($6, ''), client_app), last_seen_at = now() WHERE domain = $1 RETURNING *`,
+          [domain, productCode, defaultClientNameForProduct(domain, productCode), ipAddr, country, clientApp]
         ).catch(() => result);
       } else {
-        await query(`UPDATE saas_domains SET last_seen_at = now() WHERE domain = $1`, [domain]).catch(() => {});
+        result = await query(
+          `UPDATE saas_domains SET last_ip = $2, last_country = $3, ping_count = COALESCE(ping_count, 0) + 1, client_app = COALESCE(NULLIF($4, ''), client_app), last_seen_at = now() WHERE domain = $1 RETURNING *`,
+          [domain, ipAddr, country, clientApp]
+        ).catch(() => result);
       }
     }
 
     const row = result.rows[0];
+    if (shouldLogHeartbeat) {
+      await query(
+        `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, country, details) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+        [row.product_code || productCode, eventName, domain, ipAddr, country, JSON.stringify({ status: row.status, clientName: row.client_name })]
+      ).catch(() => {});
+    }
+
     const evalRes = evaluateSaasRow(row);
     res.json({
       ok: true,
       domain: row.domain,
+      domainHash: computeDomainHash8(row.domain),
       clientName: row.client_name,
       productCode: row.product_code,
       planTier: row.plan_tier,
@@ -564,7 +653,10 @@ app.get('/api/saas/status', async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
-});
+}
+
+app.get('/api/saas/status', handleSaasStatusOrHeartbeat);
+app.post('/api/saas/heartbeat', handleSaasStatusOrHeartbeat);
 
 // 2. Start 7-Day Web Trial (Strictly once per domain; blocked if revoked or already active/expired)
 app.post('/api/saas/start-trial', async (req, res) => {
@@ -572,6 +664,8 @@ app.post('/api/saas/start-trial', async (req, res) => {
     const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
     const productCode = String(req.body?.productCode || req.query?.product || 'PHM').toUpperCase();
     const clientName = req.body?.clientName || defaultClientNameForProduct(domain, productCode);
+    const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
+    const country = String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || 'PK').trim().toUpperCase().slice(0, 8);
     const existing = await query(`SELECT * FROM saas_domains WHERE domain = $1`, [domain]);
 
     if (existing.rows.length > 0) {
@@ -590,13 +684,18 @@ app.post('/api/saas/start-trial', async (req, res) => {
 
     const expDate = new Date(Date.now() + 7 * 86400 * 1000);
     const updated = await query(
-      `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, expires_at, last_seen_at, updated_at)
-       VALUES ($1, $2, $3, 'trial', 'partner_enterprise', $4, now(), now())
+      `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, expires_at, last_ip, last_country, ping_count, last_seen_at, updated_at)
+       VALUES ($1, $2, $3, 'trial', 'partner_enterprise', $4, $5, $6, 1, now(), now())
        ON CONFLICT (domain) DO UPDATE SET
-         product_code = $3, status = 'trial', expires_at = $4, updated_at = now(), last_seen_at = now()
+         product_code = $3, status = 'trial', expires_at = $4, last_ip = $5, last_country = $6, ping_count = COALESCE(saas_domains.ping_count, 0) + 1, updated_at = now(), last_seen_at = now()
        RETURNING *`,
-      [domain, clientName, productCode, expDate.toISOString()]
+      [domain, clientName, productCode, expDate.toISOString(), ipAddr, country]
     );
+
+    await query(
+      `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, country, details) VALUES ($1, 'saas_trial_started', $2, $3, $4, $5::jsonb)`,
+      [productCode, domain, ipAddr, country, JSON.stringify({ days: 7 })]
+    ).catch(() => {});
 
     const row = updated.rows[0];
     const evalRes = evaluateSaasRow(row);
@@ -613,6 +712,13 @@ app.post('/api/saas/activate-key', async (req, res) => {
     const key = String(req.body?.key || '').trim();
     const expectedProduct = String(req.body?.productCode || req.query?.product || '').toUpperCase();
     const clientName = req.body?.clientName || defaultClientNameForProduct(domain, expectedProduct || 'PHM');
+    const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
+    const country = String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || 'PK').trim().toUpperCase().slice(0, 8);
+
+    const existingDom = await query(`SELECT * FROM saas_domains WHERE domain = $1 LIMIT 1`, [domain]).catch(() => ({ rows: [] }));
+    if (existingDom.rows.length > 0 && existingDom.rows[0].status === 'revoked') {
+      return res.status(403).json({ ok: false, message: 'This domain has been revoked by MBA Software Hub.' });
+    }
 
     const check = verifySaasLicenseKeyServer(key, domain, expectedProduct);
     if (!check.valid) {
@@ -621,8 +727,8 @@ app.post('/api/saas/activate-key', async (req, res) => {
 
     const finalProd = check.productCode || expectedProduct || 'PHM';
     const updated = await query(
-      `INSERT INTO saas_domains (domain, client_name, product_code, status, license_key, plan_tier, max_branches, max_counters, expires_at, last_seen_at, updated_at)
-       VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, now(), now())
+      `INSERT INTO saas_domains (domain, client_name, product_code, status, license_key, plan_tier, max_branches, max_counters, expires_at, last_ip, last_country, ping_count, last_seen_at, updated_at)
+       VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, $9, $10, 1, now(), now())
        ON CONFLICT (domain) DO UPDATE SET
          client_name = COALESCE(NULLIF($2, ''), saas_domains.client_name),
          product_code = $3,
@@ -632,11 +738,19 @@ app.post('/api/saas/activate-key', async (req, res) => {
          max_branches = $6,
          max_counters = $7,
          expires_at = $8,
+         last_ip = $9,
+         last_country = $10,
+         ping_count = COALESCE(saas_domains.ping_count, 0) + 1,
          updated_at = now(),
          last_seen_at = now()
        RETURNING *`,
-      [domain, clientName, finalProd, check.cleanKey, check.planTier, check.maxBranches, check.maxCounters, check.expiresAt.toISOString()]
+      [domain, clientName, finalProd, check.cleanKey, check.planTier, check.maxBranches, check.maxCounters, check.expiresAt.toISOString(), ipAddr, country]
     );
+
+    await query(
+      `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, country, details) VALUES ($1, 'saas_key_activated', $2, $3, $4, $5::jsonb)`,
+      [finalProd, domain, ipAddr, country, JSON.stringify({ licenseKey: check.cleanKey })]
+    ).catch(() => {});
 
     const row = updated.rows[0];
     const evalRes = evaluateSaasRow(row);
@@ -694,6 +808,7 @@ app.post('/api/saas/admin/update', async (req, res) => {
       productCode = 'PHM',
       durationMonths = 12,
       customExpiry,
+      anyCloud = false,
       branches = 50,
       counters = 20,
       amountUsd = 0,
@@ -774,7 +889,7 @@ app.post('/api/saas/admin/update', async (req, res) => {
     const br = parseInt(branches, 10) || 50;
     const ct = parseInt(counters, 10) || 20;
     const limitsHex = (((br & 0xff) << 8) | (ct & 0xff)).toString(16).toUpperCase().padStart(4, '0');
-    const domainHash8 = computeDomainHash8(domain);
+    const domainHash8 = anyCloud ? 'ANYCLOUD' : computeDomainHash8(domain);
     const sig = computeSaasSignature(cleanProd, expHex, limitsHex, domainHash8);
     const licenseKey = `MBA-SAAS-${cleanProd}-${expHex}-${limitsHex}-${domainHash8}-${sig}`;
     const planTier = br > 1 ? 'partner_enterprise' : (ct > 1 ? 'single_shop_cloud' : 'starter');

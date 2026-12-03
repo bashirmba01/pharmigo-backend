@@ -566,11 +566,19 @@ export async function initSchema() {
       max_counters int DEFAULT 20,
       expires_at timestamptz,
       notes text,
+      last_ip text DEFAULT '',
+      last_country text DEFAULT 'PK',
+      ping_count int DEFAULT 0,
+      client_app text DEFAULT '',
       last_seen_at timestamptz DEFAULT now(),
       created_at timestamptz DEFAULT now(),
       updated_at timestamptz DEFAULT now()
     )
   `);
+  await query(`ALTER TABLE saas_domains ADD COLUMN IF NOT EXISTS last_ip text DEFAULT ''`).catch(() => {});
+  await query(`ALTER TABLE saas_domains ADD COLUMN IF NOT EXISTS last_country text DEFAULT 'PK'`).catch(() => {});
+  await query(`ALTER TABLE saas_domains ADD COLUMN IF NOT EXISTS ping_count int DEFAULT 0`).catch(() => {});
+  await query(`ALTER TABLE saas_domains ADD COLUMN IF NOT EXISTS client_app text DEFAULT ''`).catch(() => {});
 
   await initDesktopLicensingSchema(query);
   console.log('✅ Master Schema Initialized: Pharmigo Multi-Tenant SaaS, Restaurant, School, Shoppigo & MBA Desktop Licensing Active');

@@ -3,42 +3,65 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MBA SoftHub — Live SaaS &amp; License Command Center</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%23ef4444'/><text x='50%' y='58%' text-anchor='middle' font-size='28' font-family='Arial' font-weight='bold' fill='white'>M</text></svg>" />
+  <meta name="color-scheme" content="light dark" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230ea5e9'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' font-family='sans-serif' font-weight='800' font-size='24' fill='%23fff'%3EMBA%3C/text%3E%3C/svg%3E" />
+  <title>MBA SoftHub — Command Center (SaaS Approvals, HWID &amp; Keygen Suite)</title>
   <style>
     :root {
-      --bg: #080a0f;
-      --panel: #10131a;
-      --panel-2: #151923;
-      --border: #202634;
-      --text: #f3f5fa;
-      --muted: #8b95ab;
+      color-scheme: light dark;
+      --bg: #07090f;
+      --panel: #0e131e;
+      --panel-2: #141b2a;
+      --border: #202a3d;
+      --border-strong: #2e3c57;
+      --text: #f3f6fc;
+      --muted: #8b98b2;
       --accent: #ef4444;
       --accent-2: #38bdf8;
       --emerald: #10b981;
       --amber: #f59e0b;
       --violet: #8b5cf6;
-      --radius: 12px;
+      --radius: 13px;
       --font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --mono: "JetBrains Mono", Consolas, ui-monospace, monospace;
+      --scroll-track: #0b101a;
+      --scroll-thumb: #2b3852;
+      accent-color: #38bdf8;
+      scrollbar-color: var(--scroll-thumb) var(--scroll-track);
     }
+    html[data-theme="dark"] { color-scheme: dark; }
     html[data-theme="light"] {
-      --bg: #f1f5f9;
+      color-scheme: light;
+      --bg: #eef2f8;
       --panel: #ffffff;
-      --panel-2: #f8fafc;
-      --border: #dbe2ee;
+      --panel-2: #f6f8fc;
+      --border: #d8e1ee;
+      --border-strong: #c0cde0;
       --text: #0f172a;
-      --muted: #64748b;
+      --muted: #5a677d;
+      --scroll-track: #e6ecf5;
+      --scroll-thumb: #9fb0c9;
+    }
+    @supports not (scrollbar-color: auto) {
+      * { scrollbar-width: auto; }
+      ::-webkit-scrollbar { width: 10px; height: 10px; }
+      ::-webkit-scrollbar-track { background: var(--scroll-track); }
+      ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 6px; }
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: var(--font);
-      background: var(--bg);
+      background:
+        radial-gradient(ellipse 900px 420px at 18% -10%, rgba(56, 189, 248, 0.08), transparent 70%),
+        radial-gradient(ellipse 800px 420px at 88% -8%, rgba(139, 92, 246, 0.08), transparent 70%),
+        var(--bg);
       color: var(--text);
       min-height: 100vh;
       display: grid;
-      grid-template-columns: 235px minmax(0, 1fr);
+      grid-template-columns: 256px minmax(0, 1fr);
     }
+
     /* Sidebar */
     aside.sidebar {
       background: var(--panel);
@@ -46,255 +69,156 @@
       padding: 18px 14px;
       display: flex;
       flex-direction: column;
-      gap: 18px;
+      gap: 16px;
       position: sticky;
       top: 0;
       height: 100vh;
+      overflow-y: auto;
     }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 4px 6px;
-    }
+    .brand { display: flex; align-items: center; gap: 11px; padding: 4px 6px; }
     .brand-logo {
-      width: 34px;
-      height: 34px;
-      border-radius: 9px;
-      background: linear-gradient(135deg, #0ea5e9, #6366f1);
-      display: grid;
-      place-items: center;
-      font-weight: 900;
-      font-size: 13px;
-      color: #fff;
-      flex-shrink: 0;
+      width: 38px; height: 38px; border-radius: 10px;
+      background: linear-gradient(135deg, #0ea5e9, #6366f1 60%, #ec4899);
+      display: grid; place-items: center; font-weight: 900; font-size: 13px; color: #fff; flex-shrink: 0;
+      box-shadow: 0 8px 20px rgba(14, 165, 233, 0.25);
     }
     .brand h1 { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: -0.01em; }
     .brand small { display: block; font-size: 11px; color: var(--muted); }
     .nav-group-lbl {
-      font-size: 10px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--muted);
-      padding: 0 10px 4px;
-      font-weight: 700;
+      font-size: 10px; letter-spacing: 0.09em; text-transform: uppercase;
+      color: var(--muted); padding: 0 10px 4px; font-weight: 700;
     }
     .nav-btn {
-      width: 100%;
-      background: transparent;
-      border: 1px solid transparent;
-      color: var(--muted);
-      text-align: left;
-      padding: 9px 11px;
-      border-radius: 9px;
-      cursor: pointer;
-      font-size: 13px;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 3px;
+      width: 100%; background: transparent; border: 1px solid transparent; color: var(--muted);
+      text-align: left; padding: 9px 11px; border-radius: 9px; cursor: pointer;
+      font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 3px; transition: background-color 0.15s, border-color 0.15s, color 0.15s;
     }
     .nav-btn:hover { background: var(--panel-2); color: var(--text); }
     .nav-btn[aria-current="page"] {
-      background: rgba(239, 68, 68, 0.14);
+      background: rgba(56, 189, 248, 0.13);
       color: var(--text);
-      border-color: rgba(239, 68, 68, 0.35);
+      border-color: rgba(56, 189, 248, 0.36);
     }
     .nav-badge {
-      background: var(--accent);
-      color: #fff;
-      font-size: 10px;
-      font-weight: 800;
-      padding: 1px 6px;
-      border-radius: 99px;
+      background: var(--panel-2); border: 1px solid var(--border-strong); color: var(--text);
+      font-size: 10px; font-weight: 800; padding: 1px 7px; border-radius: 99px;
     }
-    /* Main area */
-    main.workspace {
-      display: flex;
-      flex-direction: column;
-      min-width: 0;
-    }
+    .nav-badge.warn { background: var(--amber); border-color: #fbbf24; color: #111827; }
+    .nav-badge.red { background: var(--accent); border-color: #f87171; color: #fff; }
+
+    /* Topbar & Workspace */
+    main.workspace { display: flex; flex-direction: column; min-width: 0; }
     header.topbar {
-      background: var(--panel);
-      border-bottom: 1px solid var(--border);
-      padding: 12px 24px;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 12px;
-      position: sticky;
-      top: 0;
-      z-index: 10;
+      background: var(--panel); border-bottom: 1px solid var(--border);
+      padding: 12px 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+      position: sticky; top: 0; z-index: 12;
     }
     .search-input {
-      flex: 1 1 260px;
-      min-width: 200px;
-      background: var(--bg);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 12px;
-      font-size: 13px;
+      flex: 1 1 240px; min-width: 180px; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 9px; padding: 8px 12px; font-size: 13px;
     }
+    .search-input:focus { outline: 2px solid rgba(56, 189, 248, 0.45); border-color: var(--accent-2); }
     .select-ctrl {
-      background: var(--bg);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 10px;
-      font-size: 12px;
-      font-weight: 600;
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 9px; padding: 8px 10px; font-size: 12px; font-weight: 600;
     }
     .pill-live {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 11px;
-      border-radius: 99px;
-      font-size: 12px;
-      font-weight: 700;
-      background: rgba(16, 185, 129, 0.12);
-      border: 1px solid rgba(16, 185, 129, 0.35);
-      color: #34d399;
+      display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 99px;
+      font-size: 12px; font-weight: 700; background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.35); color: #34d399;
     }
-    .dot-pulse {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #10b981;
-      display: inline-block;
-    }
+    .dot-pulse { width: 8px; height: 8px; border-radius: 50%; background: #10b981; display: inline-block; }
     .btn {
-      border: 1px solid var(--border);
-      background: var(--panel-2);
-      color: var(--text);
-      padding: 8px 13px;
-      border-radius: 8px;
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+      padding: 8px 12px; border-radius: 9px; font-size: 12px; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px; transition: border-color 0.15s, background-color 0.15s;
     }
-    .btn:hover { border-color: var(--accent-2); }
-    .btn-primary {
-      background: var(--accent);
-      border-color: #f87171;
-      color: #fff;
-    }
-    .btn-primary:hover { background: #dc2626; }
-    .btn-sm { padding: 4px 9px; font-size: 11px; border-radius: 6px; }
-    .content {
-      padding: 22px 24px 36px;
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
-    }
-    .page-head {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-    }
-    .page-head h2 { margin: 0; font-size: 21px; font-weight: 800; }
+    .btn:hover:not(:disabled) { border-color: var(--accent-2); }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .btn-primary { background: linear-gradient(135deg, #ef4444, #dc2626); border-color: #f87171; color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: #dc2626; }
+    .btn-emerald { background: linear-gradient(135deg, #059669, #10b981); border-color: #34d399; color: #fff; }
+    .btn-emerald:hover:not(:disabled) { background: #059669; }
+    .btn-cyan { background: linear-gradient(135deg, #0284c7, #0ea5e9); border-color: #38bdf8; color: #fff; }
+    .btn-cyan:hover:not(:disabled) { background: #0284c7; }
+    .btn-warn { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
+    .btn-danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.42); color: #fb7185; }
+    .btn-sm { padding: 4px 9px; font-size: 11px; border-radius: 7px; }
+
+    .content { padding: 20px 22px 40px; display: flex; flex-direction: column; gap: 18px; }
+    .page-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+    .page-head > div:first-child { flex: 1 1 320px; min-width: 0; }
+    .page-head h2 { margin: 0; font-size: 21px; font-weight: 800; letter-spacing: -0.015em; }
     .page-head p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
-    .grid-kpi {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-      gap: 14px;
+
+    .alert-banner {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 12px 16px; border-radius: var(--radius);
+      background: rgba(245, 158, 11, 0.11); border: 1px solid rgba(245, 158, 11, 0.4);
+      font-size: 13px;
     }
-    .grid-kpi-6 {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
-      gap: 12px;
-    }
+    .grid-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+    .grid-kpi-6 { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
     .card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      min-width: 0;
+      background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
     }
-    .kpi-label { font-size: 12px; color: var(--muted); font-weight: 600; }
-    .kpi-val { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; }
+    .card.highlight-emerald { border-color: rgba(16, 185, 129, 0.35); }
+    .card.highlight-cyan { border-color: rgba(56, 189, 248, 0.35); }
+    .kpi-label { font-size: 11px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
     .kpi-sub { font-size: 11px; color: var(--muted); }
-    .grid-2 {
-      display: grid;
-      grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-      gap: 16px;
-    }
-    .grid-2-eq {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 16px;
-    }
+    .grid-2 { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 16px; }
+    .grid-2-eq { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .grid-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 12px; }
     @media (max-width: 980px) {
       body { grid-template-columns: 1fr; }
-      aside.sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; }
+      aside.sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; gap: 8px; padding: 12px 14px; }
+      aside.sidebar .brand { flex: 1 0 100%; }
+      aside.sidebar > div { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; margin-top: 0 !important; }
+      aside.sidebar .nav-group-lbl { display: none; }
+      aside.sidebar .nav-btn { width: auto; padding: 6px 10px; font-size: 12px; margin-bottom: 0; }
       .grid-2, .grid-2-eq { grid-template-columns: 1fr; }
     }
-    .card-hdr {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
+    .card-hdr { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
     .card-hdr h3 { margin: 0; font-size: 15px; font-weight: 700; }
     svg.chart { width: 100%; height: 185px; display: block; overflow: visible; }
-    .donut-wrap {
-      display: flex;
-      align-items: center;
-      gap: 20px;
-      flex-wrap: wrap;
-      padding: 8px 4px;
-    }
+    .donut-wrap { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; padding: 8px 4px; }
     .funnel-row { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
     .funnel-top { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; }
     .bar-track { height: 7px; border-radius: 99px; background: var(--panel-2); overflow: hidden; }
     .bar-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #38bdf8, #6366f1); }
     .bar-fill-red { background: linear-gradient(90deg, #ef4444, #f97316); }
 
+    /* Sub-tabs (modern-web-guidance: tabs) */
+    .sub-tablist {
+      display: flex; overflow-x: auto; gap: 4px; border-bottom: 1px solid var(--border);
+      padding-bottom: 2px;
+    }
+    .sub-tab {
+      position: relative; flex: none; background: transparent; border: 0; color: var(--muted);
+      padding: 8px 12px; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .sub-tab[aria-selected="true"] { color: var(--accent-2); }
+    .sub-tab[aria-selected="true"]::after {
+      content: ""; position: absolute; inset: auto 0 -2px; border-block-end: 3px solid var(--accent-2);
+    }
+
     /* Responsive Accessible Table (modern-web-guidance: responsive-table) */
     .table-wrapper {
-      overflow: auto;
-      max-inline-size: 100%;
-      max-block-size: min(520px, 70vh);
-      container-type: inline-size;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      background: var(--bg);
+      overflow: auto; max-inline-size: 100%; max-block-size: min(520px, 68vh);
+      container-type: inline-size; border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
     }
-    table {
-      width: 100%;
-      border-collapse: separate;
-      border-spacing: 0;
-      font-size: 12px;
-      text-align: left;
-    }
-    thead {
-      position: sticky;
-      inset-block-start: 0;
-      z-index: 2;
-      background: var(--panel-2);
-    }
-    th, td {
-      padding: 10px 12px;
-      border-bottom: 1px solid var(--border);
-      white-space: nowrap;
-    }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; text-align: left; }
+    thead { position: sticky; inset-block-start: 0; z-index: 2; background: var(--panel-2); }
+    th, td { padding: 8px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    td.key-trunc { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+    td[data-label="Controls"], td[data-label="Actions"] { white-space: normal; min-width: 145px; }
     th { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
     tbody th {
-      position: sticky;
-      inset-inline-start: 0;
-      z-index: 1;
-      background: var(--panel);
-      font-family: Consolas, monospace;
-      color: var(--accent-2);
+      position: sticky; inset-inline-start: 0; z-index: 1; background: var(--panel);
+      font-family: var(--mono); color: var(--accent-2);
     }
     @container (width < 600px) {
       table, thead, tbody, tr, th, td { display: block; }
@@ -302,65 +226,68 @@
       tr { margin-block-end: 12px; border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
       tbody th { position: sticky; inset-block-start: 0; z-index: 2; border-bottom: 1px solid var(--border); }
       td { white-space: normal; }
+      td.key-trunc { max-width: none; overflow: visible; word-break: break-all; }
+      td[data-label]::before { content: attr(data-label) ": "; font-weight: 700; color: var(--muted); }
     }
-    .tag {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 99px;
-      font-size: 11px;
-      font-weight: 700;
+
+    #toastBar {
+      position: fixed; right: 20px; bottom: 20px; z-index: 60;
+      padding: 10px 16px; border-radius: 10px; font-size: 12px; font-weight: 700;
+      background: #064e3b; color: #ecfdf5; border: 1px solid #10b981;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); display: none; max-width: min(420px, 90vw);
     }
-    .tag-active { background: rgba(16,185,129,0.16); color: #34d399; }
-    .tag-trial, .tag-expiring_soon { background: rgba(56,189,248,0.16); color: #7dd3fc; }
-    .tag-grace_period, .tag-unactivated { background: rgba(245,158,11,0.16); color: #fbbf24; }
-    .tag-expired, .tag-revoked, .tag-banned { background: rgba(239,68,68,0.16); color: #fb7185; }
-    .tag-prod { background: rgba(139,92,246,0.18); color: #c4b5fd; }
+    #toastBar.is-err { background: #7f1d1d; color: #ffe4e6; border-color: #fb7185; }
+
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; }
+    .tag-active { background: rgba(16, 185, 129, 0.16); color: #34d399; }
+    .tag-trial, .tag-expiring_soon { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
+    .tag-grace_period, .tag-unactivated { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+    .tag-expired, .tag-revoked, .tag-banned { background: rgba(239, 68, 68, 0.16); color: #fb7185; }
+    .tag-prod { background: rgba(139, 92, 246, 0.18); color: #c4b5fd; font-family: var(--mono); }
+    .tl-cell { display: flex; flex-direction: column; gap: 3px; line-height: 1.25; }
+    .tl-meta { font-family: var(--mono); font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+    .rem-pill { display: inline-flex; align-items: center; gap: 4px; width: fit-content; padding: 2px 7px; border-radius: 99px; font-size: 10.5px; font-weight: 800; font-family: var(--mono); }
+    .rem-ok { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
+    .rem-warn { background: rgba(245, 158, 11, 0.18); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.42); }
+    .rem-bad { background: rgba(239, 68, 68, 0.16); color: #fb7185; border: 1px solid rgba(239, 68, 68, 0.38); }
+    .rem-life { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.38); }
+    .rem-muted { background: rgba(148, 163, 184, 0.14); color: var(--muted); border: 1px solid var(--border); }
 
     .feed-list { display: flex; flex-direction: column; gap: 8px; max-height: 290px; overflow: auto; }
     .feed-item {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 10px;
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      font-size: 12px;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      padding: 9px 11px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 9px; font-size: 12px;
     }
     .hidden { display: none !important; }
 
-    /* Native Modal Dialogs (modern-web-guidance: dialog) */
+    /* Native Modal Dialogs (modern-web-guidance: light-dismiss-a-dialog & prevent-page-scroll-under-modal-dialog) */
     dialog {
-      background: var(--panel);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 0;
-      width: min(500px, 94vw);
-      box-shadow: 0 25px 60px rgba(0, 0, 0, 0.55);
+      background: var(--panel); color: var(--text); border: 1px solid var(--border);
+      border-radius: 14px; padding: 0; width: min(540px, 94vw);
+      box-shadow: 0 25px 60px rgba(0, 0, 0, 0.58);
     }
     dialog:modal { overscroll-behavior: contain; }
     dialog::backdrop {
-      background: rgba(2, 6, 23, 0.72);
-      backdrop-filter: blur(4px);
-      overflow: hidden;
-      overscroll-behavior: contain;
+      background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(4px);
+      overflow: hidden; overscroll-behavior: contain;
     }
     .dlg-body { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
     .dlg-title { margin: 0; font-size: 17px; font-weight: 800; }
     .field { display: flex; flex-direction: column; gap: 4px; }
     .field label { font-size: 11px; color: var(--muted); font-weight: 700; }
-    .field input, .field select {
-      background: var(--bg);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 10px;
-      font-size: 13px;
+    .field input, .field select, .field textarea {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-size: 13px; font-family: inherit;
     }
-    .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
-    .mono { font-family: Consolas, monospace; }
+    .field input:focus, .field select:focus, .field textarea:focus {
+      outline: 2px solid rgba(56, 189, 248, 0.45); border-color: var(--accent-2);
+    }
+    .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+    .mono { font-family: var(--mono); }
+    .result-banner {
+      padding: 12px 14px; border-radius: 10px; background: rgba(16, 185, 129, 0.08);
+      border: 1px solid rgba(16, 185, 129, 0.4); display: flex; flex-direction: column; gap: 8px;
+    }
   </style>
 </head>
 <body>
@@ -369,29 +296,38 @@
       <div class="brand-logo">MBA</div>
       <div>
         <h1>MBA SoftHub</h1>
-        <small>Command Center</small>
+        <small>Command Center v3</small>
       </div>
     </div>
 
     <div>
-      <div class="nav-group-lbl">Main</div>
-      <button type="button" class="nav-btn" data-view="overview" aria-current="page"><span>Overview</span></button>
+      <div class="nav-group-lbl">Operations</div>
+      <button type="button" class="nav-btn" data-view="overview" aria-current="page">
+        <span>Overview</span>
+      </button>
+      <button type="button" class="nav-btn" data-view="portals">
+        <span>SaaS Approvals</span>
+        <span id="navSaasPendingBadge" class="nav-badge warn">0</span>
+      </button>
       <button type="button" class="nav-btn" data-view="licenses">
-        <span>Users &amp; Licenses</span>
+        <span>Desktop HWID (V2)</span>
         <span id="navLicenseBadge" class="nav-badge">0</span>
       </button>
-      <button type="button" class="nav-btn" data-view="payments"><span>Payments &amp; Funnel</span></button>
+      <button type="button" class="nav-btn" data-view="erpkeygen">
+        <span>D:\school Keygen</span>
+        <span id="navLegacyBadge" class="nav-badge">0</span>
+      </button>
     </div>
 
     <div>
-      <div class="nav-group-lbl">Track &amp; SaaS</div>
+      <div class="nav-group-lbl">Revenue &amp; Control</div>
+      <button type="button" class="nav-btn" data-view="payments"><span>Payments &amp; Funnel</span></button>
       <button type="button" class="nav-btn" data-view="activity"><span>Live Activity Log</span></button>
-      <button type="button" class="nav-btn" data-view="portals"><span>Cloud Portals (SaaS)</span></button>
-      <button type="button" class="nav-btn" data-view="releases"><span>App Updates / Releases</span></button>
+      <button type="button" class="nav-btn" data-view="releases"><span>App Updates / .exe</span></button>
     </div>
 
     <div style="margin-top:auto">
-      <div class="nav-group-lbl">System</div>
+      <div class="nav-group-lbl">Session</div>
       <button type="button" class="nav-btn" id="btnOpenSettingsDlg"><span>API Connection</span></button>
       <button type="button" class="nav-btn" id="btnSignOut"><span>Sign out</span></button>
     </div>
@@ -399,20 +335,26 @@
 
   <main class="workspace">
     <header class="topbar">
-      <input id="globalSearch" class="search-input" type="search" placeholder="Search Machine ID, PC name, customer, WhatsApp, or key..." aria-label="Search licenses and machines" />
+      <input id="globalSearch" class="search-input" type="search" placeholder="Search domain, HWID, PC, customer, WhatsApp, or key..." aria-label="Search across all systems" />
       <select id="productFilter" class="select-ctrl" aria-label="Filter by product">
-        <option value="ALL">All MBA SoftHub Products</option>
+        <option value="ALL">All MBA Products</option>
         <option value="BADUB">BA Dub Studio Pro (BADUB)</option>
         <option value="BACLIP">BA Clip Studio (BACLIP)</option>
         <option value="PHM">Pharmigo ERP (PHM)</option>
-        <option value="SCH">School &amp; Madrasa (SCH)</option>
+        <option value="SCH">School ERP (SCH)</option>
+        <option value="MAD">Madrasa ERP (MAD)</option>
         <option value="RES">Restaurant POS (RES)</option>
-        <option value="SHP">Shoppigo POS (SHP)</option>
+        <option value="HOT">Hotel ERP (HOT)</option>
+        <option value="SHP">Shoppigo Cloud (SHP)</option>
+        <option value="CHK">Atta Chakki (CHK)</option>
+        <option value="BAG">BagPrint (BAG)</option>
+        <option value="PAI">PaighamStudio (PAI)</option>
       </select>
       <span class="pill-live"><span class="dot-pulse"></span><span id="onlineNowText">0 online now</span></span>
-      <button type="button" id="btnTheme" class="btn">Light / Dark</button>
+      <button type="button" id="btnTheme" class="btn">Theme</button>
       <button type="button" id="btnRefreshAll" class="btn">Refresh</button>
-      <button type="button" id="btnOpenIssueDlg" class="btn btn-primary">+ New License</button>
+      <button type="button" id="btnQuickSaas" class="btn btn-emerald">+ Approve SaaS</button>
+      <button type="button" id="btnOpenIssueDlg" class="btn btn-primary">+ New V2 Key</button>
     </header>
 
     <div class="content">
@@ -421,7 +363,7 @@
         <div class="page-head">
           <div>
             <h2>Good day, MBA SoftHub Admin</h2>
-            <p id="overviewSub">Live HWID trials, paid licenses, SaaS portals &amp; conversion telemetry</p>
+            <p id="overviewSub">Unified SaaS tenant approvals, 1-PC trials, D:\school ERP keygen &amp; live telemetry</p>
           </div>
           <select id="daysRange" class="select-ctrl" aria-label="Chart range">
             <option value="7">Last 7 days</option>
@@ -430,14 +372,24 @@
           </select>
         </div>
 
-        <div class="grid-kpi">
-          <div class="card"><span class="kpi-label">Active Licenses</span><span id="kpiActiveLic" class="kpi-val">0</span><span class="kpi-sub">Verified PCs + SaaS Portals</span></div>
-          <div class="card"><span class="kpi-label">Revenue This Month</span><span id="kpiRevMonth" class="kpi-val">$0</span><span id="kpiRevAllSub" class="kpi-sub">$0 total all time</span></div>
-          <div class="card"><span class="kpi-label">Trials Running</span><span id="kpiTrials" class="kpi-val">0</span><span class="kpi-sub">72-hour strict HWID trial</span></div>
-          <div class="card"><span class="kpi-label">Total Registered PCs</span><span id="kpiTotalPcs" class="kpi-val">0</span><span id="kpiSaasSub" class="kpi-sub">0 SaaS portals active</span></div>
+        <div id="pendingSaasBanner" class="alert-banner hidden">
+          <div>
+            <strong id="pendingBannerText">0 Cloud SaaS portal(s) awaiting admin approval</strong>
+            <span class="kpi-sub" style="display:block">New domains visiting your Cloudflare SaaS apps appear here automatically for 7d trial or paid approval.</span>
+          </div>
+          <button type="button" id="btnJumpPendingSaas" class="btn btn-warn">Review Approvals -&gt;</button>
         </div>
 
-        <div class="grid-2" style="margin-top:16px">
+        <div class="grid-kpi-6">
+          <div class="card highlight-emerald"><span class="kpi-label">Active Licenses</span><span id="kpiActiveLic" class="kpi-val">0</span><span class="kpi-sub">V2 PCs + SaaS + ERP</span></div>
+          <div class="card"><span class="kpi-label">Pending SaaS Approvals</span><span id="kpiPendingSaas" class="kpi-val" style="color:#fbbf24">0</span><span class="kpi-sub">Needs approval / key</span></div>
+          <div class="card"><span class="kpi-label">Trials Running</span><span id="kpiTrials" class="kpi-val" style="color:#38bdf8">0</span><span class="kpi-sub">72h PC + 7d Web</span></div>
+          <div class="card highlight-cyan"><span class="kpi-label">Revenue This Month</span><span id="kpiRevMonth" class="kpi-val">$0</span><span id="kpiRevAllSub" class="kpi-sub">$0 all time</span></div>
+          <div class="card"><span class="kpi-label">Registered PCs</span><span id="kpiTotalPcs" class="kpi-val">0</span><span id="kpiSaasSub" class="kpi-sub">0 SaaS portals</span></div>
+          <div class="card"><span class="kpi-label">D:\school ERP Keys</span><span id="kpiLegacyKeys" class="kpi-val">0</span><span class="kpi-sub">Cloud synced HWID keys</span></div>
+        </div>
+
+        <div class="grid-2" style="margin-top:4px">
           <div class="card">
             <div class="card-hdr">
               <h3>Revenue Curve (USD)</h3>
@@ -448,7 +400,7 @@
 
           <div class="card">
             <div class="card-hdr">
-              <h3>Trial Conversion</h3>
+              <h3>Desktop Trial Conversion</h3>
               <span class="kpi-sub">3-day trial -&gt; Paid</span>
             </div>
             <div class="donut-wrap">
@@ -458,52 +410,236 @@
                 <text id="donutPctText" x="65" y="70" text-anchor="middle" fill="currentColor" font-size="22" font-weight="800">0%</text>
               </svg>
               <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
-                <div><span class="kpi-sub">Became Paid:</span> <strong id="convPaid">0</strong></div>
-                <div><span class="kpi-sub">Trial Ended, Not Paid:</span> <strong id="convEnded">0</strong></div>
+                <div><strong id="convPaid">0</strong> <span class="kpi-sub">Trials converted</span></div>
+                <div><strong id="convEnded">0</strong> <span class="kpi-sub">Ended without payment</span></div>
               </div>
             </div>
           </div>
         </div>
 
-        <div class="grid-2-eq" style="margin-top:16px">
+        <div class="grid-2-eq">
           <div class="card">
-            <div class="card-hdr"><h3>Expiring in 7 Days</h3></div>
-            <div id="expiringList" class="feed-list"></div>
+            <div class="card-hdr"><h3>Pending SaaS Approvals Queue</h3></div>
+            <div id="pendingSaasMiniList" class="feed-list"></div>
           </div>
           <div class="card">
-            <div class="card-hdr"><h3>Live Activity Feed</h3></div>
+            <div class="card-hdr"><h3>Live Activity Telemetry</h3></div>
             <div id="activityMiniList" class="feed-list"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr"><h3>Expiring Soon (Next 7 Days)</h3></div>
+          <div id="expiringList" class="feed-list"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: SAAS APPROVALS & PORTALS -->
+      <section id="view-portals" class="view-section hidden">
+        <div class="page-head">
+          <div>
+            <h2>SaaS Tenant Approvals &amp; Cloud Portals</h2>
+            <p>Approve pending web portals (Pharmigo · School · Madrasa · Restaurant · Shoppigo), grant 7-day trials, set branch/counter caps, or revoke live across all mobile/PC browsers.</p>
+          </div>
+          <button type="button" id="btnOpenSaasDlg" class="btn btn-emerald">+ Approve / Issue SaaS Key</button>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div class="sub-tablist" role="tablist" aria-label="SaaS status filter" id="saasStatusTabs">
+              <button type="button" class="sub-tab" role="tab" aria-selected="true" data-saas-st="ALL">All Portals</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-saas-st="PENDING">Needs Approval</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-saas-st="ACTIVE">Active Paid</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-saas-st="TRIAL">7-Day Trial</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-saas-st="REVOKED">Revoked</button>
+            </div>
+            <select id="saasProdFilter" aria-label="Filter SaaS product" class="select-ctrl">
+              <option value="ALL">All SaaS Modules</option>
+              <option value="PHM">Pharmigo Cloud (PHM)</option>
+              <option value="SCH">School ERP (SCH)</option>
+              <option value="MAD">Madrasa ERP (MAD)</option>
+              <option value="RES">Restaurant / Hotel ERP (RES/HOS)</option>
+              <option value="SHP">Shopigo / BagPrint (SHP)</option>
+            </select>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="tbl-saas-cap" class="table-wrapper">
+            <table>
+              <caption id="tbl-saas-cap" style="text-align:left;padding:8px 12px;color:var(--muted)">Registered SaaS tenant domains, approvals &amp; live telemetry</caption>
+              <thead>
+                <tr><th>Domain / Live Tracking</th><th>Product</th><th>Client</th><th>Limits</th><th>Status</th><th>Active Period &amp; Remaining</th><th>SaaS Key</th><th>Approval &amp; Controls</th></tr>
+              </thead>
+              <tbody id="tbodySaas"></tbody>
+            </table>
           </div>
         </div>
       </section>
 
-      <!-- VIEW: USERS & LICENSES -->
+      <!-- VIEW: DESKTOP HWID V2 (BA DUB / BA CLIP / PHARMIGO) -->
       <section id="view-licenses" class="view-section hidden">
         <div class="page-head">
-          <div><h2>Desktop Machines &amp; Hardware Licenses</h2><p>Strict HWID trial enforcement, device transfers &amp; remote revoke</p></div>
+          <div>
+            <h2>Desktop Machines &amp; Ed25519 Licenses (V2)</h2>
+            <p>Strict 1-PC = 1-Trial Forever enforcement for BA Dub Studio Pro (BADUB), BA Clip Studio (BACLIP) &amp; Pharmigo Desktop</p>
+          </div>
+          <button type="button" id="btnIssueV2Top" class="btn btn-primary">+ Issue V2 Desktop Key</button>
         </div>
         <div class="card">
           <div class="card-hdr"><h3>Registered Desktop PCs (Trials &amp; Licensed)</h3></div>
           <div tabindex="0" role="region" aria-labelledby="tbl-machines-cap" class="table-wrapper">
             <table>
-              <caption id="tbl-machines-cap" style="text-align:left;padding:8px 12px;color:var(--muted)">Hardware-bound PCs</caption>
+              <caption id="tbl-machines-cap" style="text-align:left;padding:8px 12px;color:var(--muted)">Hardware-bound desktop PCs</caption>
               <thead>
-                <tr><th>HWID Hash</th><th>Product</th><th>PC / OS</th><th>Customer</th><th>Status</th><th>Expires</th><th>Actions</th></tr>
+                <tr><th>HWID Hash</th><th>Product</th><th>PC / OS</th><th>Customer</th><th>Status</th><th>Active Period &amp; Remaining</th><th>Actions</th></tr>
               </thead>
               <tbody id="tbodyMachines"></tbody>
             </table>
           </div>
         </div>
 
-        <div class="card" style="margin-top:16px">
-          <div class="card-hdr"><h3>Issued Desktop License Keys</h3></div>
+        <div class="card" style="margin-top:4px">
+          <div class="card-hdr"><h3>Issued Ed25519 Desktop License Keys (MBASH-*)</h3></div>
           <div tabindex="0" role="region" aria-labelledby="tbl-keys-cap" class="table-wrapper">
             <table>
               <caption id="tbl-keys-cap" style="text-align:left;padding:8px 12px;color:var(--muted)">Ed25519 Authorized Keys</caption>
               <thead>
-                <tr><th>License Key</th><th>Product</th><th>Customer</th><th>Plan</th><th>Bound PCs</th><th>Status</th><th>Expires</th><th>Actions</th></tr>
+                <tr><th>License Key</th><th>Product</th><th>Customer</th><th>Plan</th><th>Bound PCs</th><th>Status</th><th>Duration &amp; Remaining</th><th>Actions</th></tr>
               </thead>
               <tbody id="tbodyLicenses"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: D:\SCHOOL ERP & POS KEYGEN SUITE -->
+      <section id="view-erpkeygen" class="view-section hidden">
+        <div class="page-head">
+          <div>
+            <h2>D:\school ERP &amp; POS Universal Keygen</h2>
+            <p>Generate hardware-bound MBA-* keys and offline MBA-REVOKE-* kill-codes for all D:\school desktop &amp; hybrid software — synced to PostgreSQL cloud.</p>
+          </div>
+          <button type="button" id="btnExportLegacyCsv" class="btn">Export Keys CSV</button>
+        </div>
+
+        <div class="card highlight-cyan">
+          <div class="card-hdr">
+            <h3>Generate &amp; Activate New ERP / POS Key</h3>
+            <span id="legNormBadge" class="tag tag-prod">HWID8: READY</span>
+          </div>
+          <form id="formLegacyIssue" style="display:flex;flex-direction:column;gap:12px">
+            <div class="grid-form">
+              <div class="field">
+                <label for="legProd">Software Product (D:\school Suite)</label>
+                <select id="legProd">
+                  <option value="PHM">Pharmigo Cloud / Desktop ERP (PHM)</option>
+                  <option value="SCH">School Management ERP (SCH)</option>
+                  <option value="MAD">Madrasa &amp; Jamia ERP (MAD)</option>
+                  <option value="CHK">Atta Chakki &amp; Flour Mill (CHK / Hilal)</option>
+                  <option value="GAR">Garments &amp; Cloth POS (GAR)</option>
+                  <option value="GRO">Supermarket &amp; Grocery POS (GRO)</option>
+                  <option value="RET">General Retail Store (RET)</option>
+                  <option value="RES">Restaurant &amp; Food POS (RES)</option>
+                  <option value="HOT">Hotel &amp; Guest House ERP (HOT)</option>
+                  <option value="SRV">Services &amp; Workshop ERP (SRV)</option>
+                  <option value="BAG">BagPrint Printing Studio (BAG)</option>
+                  <option value="PAI">PaighamStudio Suite (PAI)</option>
+                  <option value="ALL">Mega Enterprise All-in-One (ALL)</option>
+                  <option value="CUSTOM">Custom Software Code...</option>
+                </select>
+              </div>
+              <div id="legCustomBox" class="field hidden">
+                <label for="legCustomCode">Custom Product Code (2-6 chars)</label>
+                <input id="legCustomCode" class="mono" maxlength="6" placeholder="e.g. GYM" />
+              </div>
+              <div class="field">
+                <label for="legHwid">Machine Hardware ID (HWID)</label>
+                <input id="legHwid" class="mono" required placeholder="e.g. PHARM-HWID-38A2F1C0 or 38A2F1C0" />
+              </div>
+              <div class="field">
+                <label for="legClient">Client / Organization Name</label>
+                <input id="legClient" required placeholder="e.g. Al-Shifa Pharmacy / Iqra School" />
+              </div>
+              <div class="field">
+                <label for="legContact">WhatsApp / Phone (optional)</label>
+                <input id="legContact" placeholder="+92 3xx xxxxxxx" />
+              </div>
+              <div class="field">
+                <label for="legDuration">Subscription Duration</label>
+                <select id="legDuration">
+                  <option value="1">1 Month (30 Days)</option>
+                  <option value="3">3 Months (90 Days)</option>
+                  <option value="6">6 Months (180 Days)</option>
+                  <option value="12" selected>1 Year (Annual)</option>
+                  <option value="24">2 Years (24 Months)</option>
+                  <option value="999">Lifetime (No Expiry)</option>
+                  <option value="custom_date">Custom Expiry Date...</option>
+                </select>
+              </div>
+              <div id="legCustomDateBox" class="field hidden">
+                <label for="legCustomDate">Custom Expiry Date</label>
+                <input id="legCustomDate" type="date" />
+              </div>
+              <div class="field">
+                <label for="legBranches">Max Branches</label>
+                <input id="legBranches" type="number" min="1" max="250" value="1" />
+              </div>
+              <div class="field">
+                <label for="legCounters">Max POS Counters / Users</label>
+                <input id="legCounters" type="number" min="1" max="250" value="2" />
+              </div>
+              <div class="field">
+                <label for="legUsd">Payment USD (optional)</label>
+                <input id="legUsd" type="number" step="0.01" min="0" value="0" />
+              </div>
+              <div class="field">
+                <label for="legPkr">Payment PKR (optional)</label>
+                <input id="legPkr" type="number" step="1" min="0" value="0" />
+              </div>
+              <div class="field">
+                <label for="legMethod">Payment Method</label>
+                <select id="legMethod">
+                  <option value="JazzCash">JazzCash (03037700067)</option>
+                  <option value="Easypaisa">Easypaisa</option>
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="Binance Pay">Binance Pay (64514479)</option>
+                  <option value="Cash">Cash / Direct</option>
+                </select>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap">
+              <button type="submit" class="btn btn-cyan">Generate MBA Key &amp; Sync Cloud</button>
+            </div>
+          </form>
+
+          <div id="legInstantResult" class="result-banner hidden">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+              <strong style="color:#34d399;font-size:13px">License Key Generated &amp; Cloud Synced</strong>
+              <span id="legResMeta" class="mono kpi-sub"></span>
+            </div>
+            <div id="legResKey" class="mono" style="font-size:15px;font-weight:800;color:#7dd3fc;user-select:all"></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" id="btnLegCopyKey" class="btn btn-emerald btn-sm">Copy Key</button>
+              <button type="button" id="btnLegCopyWa" class="btn btn-sm">Copy WhatsApp Activation Msg</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <h3>Cloud Registry of D:\school ERP &amp; POS Systems</h3>
+            <select id="legStatusFilter" class="select-ctrl" aria-label="Filter key status">
+              <option value="ALL">All Statuses</option>
+              <option value="active">Active Only</option>
+              <option value="revoked">Revoked Only</option>
+            </select>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="tbl-leg-cap" class="table-wrapper">
+            <table>
+              <caption id="tbl-leg-cap" style="text-align:left;padding:8px 12px;color:var(--muted)">Issued D:\school software hardware keys</caption>
+              <thead>
+                <tr><th>License Key</th><th>Product</th><th>Client</th><th>HWID8</th><th>Limits</th><th>Status</th><th>Duration &amp; Remaining</th><th>Controls</th></tr>
+              </thead>
+              <tbody id="tbodyLegacyKeys"></tbody>
             </table>
           </div>
         </div>
@@ -512,17 +648,17 @@
       <!-- VIEW: PAYMENTS & FUNNEL -->
       <section id="view-payments" class="view-section hidden">
         <div class="page-head">
-          <div><h2>Payments &amp; Conversion Funnel</h2><p>Downloads -&gt; Trial -&gt; Paid funnel and payment gateway breakdown</p></div>
+          <div><h2>Payments &amp; Conversion Funnel</h2><p>Combined Desktop V2 + Cloud SaaS + D:\school ERP revenue analytics</p></div>
         </div>
-        <div class="grid-kpi-6">
-          <div class="card"><span class="kpi-label">Revenue</span><span id="payRevVal" class="kpi-val">$0</span></div>
-          <div class="card"><span class="kpi-label">Licenses Sold</span><span id="paySoldVal" class="kpi-val">0</span></div>
-          <div class="card"><span class="kpi-label">New PCs</span><span id="payPcsVal" class="kpi-val">0</span></div>
+        <div class="grid-kpi">
+          <div class="card"><span class="kpi-label">Revenue (Range)</span><span id="payRevVal" class="kpi-val">$0</span></div>
+          <div class="card"><span class="kpi-label">Sales Recorded</span><span id="paySoldVal" class="kpi-val">0</span></div>
+          <div class="card"><span class="kpi-label">Registered PCs</span><span id="payPcsVal" class="kpi-val">0</span></div>
           <div class="card"><span class="kpi-label">Trial -&gt; Paid</span><span id="payPctVal" class="kpi-val">0%</span></div>
           <div class="card"><span class="kpi-label">Avg / Day</span><span id="payAvgVal" class="kpi-val">$0</span></div>
         </div>
 
-        <div class="grid-2-eq" style="margin-top:16px">
+        <div class="grid-2-eq">
           <div class="card">
             <div class="card-hdr"><h3>From Download to Paid</h3></div>
             <div id="funnelBox"></div>
@@ -533,7 +669,7 @@
           </div>
         </div>
 
-        <div class="card" style="margin-top:16px">
+        <div class="card">
           <div class="card-hdr"><h3>Recent Payments Ledger</h3></div>
           <div tabindex="0" role="region" aria-labelledby="tbl-pay-cap" class="table-wrapper">
             <table>
@@ -550,48 +686,18 @@
       <!-- VIEW: ACTIVITY -->
       <section id="view-activity" class="view-section hidden">
         <div class="card">
-          <div class="card-hdr"><h3>Security &amp; App Telemetry Events</h3></div>
+          <div class="card-hdr"><h3>Security, SaaS &amp; App Telemetry Events</h3></div>
           <div id="activityFullList" class="feed-list" style="max-height:70vh"></div>
         </div>
       </section>
 
-      <!-- VIEW: SAAS PORTALS -->
-      <section id="view-portals" class="view-section hidden">
-        <div class="card">
-          <div class="card-hdr">
-            <div>
-              <h3>Unified Cloud SaaS Portals &amp; Keygen (Pharmigo · School · Restaurant · Shopigo)</h3>
-              <p style="margin:3px 0 0;font-size:12px;color:var(--muted)">Domain-locked cloud keys (<span class="mono">MBA-SAAS-...</span>) propagate immediately to every device opening that tenant domain.</p>
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-              <select id="saasProdFilter" aria-label="Filter SaaS product" class="btn">
-                <option value="ALL">All SaaS Modules</option>
-                <option value="PHM">Pharmigo Cloud (PHM)</option>
-                <option value="SCH">School / Madrasa ERP (SCH)</option>
-                <option value="RES">Restaurant / Hotel ERP (RES)</option>
-                <option value="SHP">Shopigo / BagPrint (SHP)</option>
-              </select>
-              <button type="button" id="btnOpenSaasDlg" class="btn btn-primary">+ Issue SaaS Domain Key</button>
-            </div>
-          </div>
-          <div tabindex="0" role="region" aria-labelledby="tbl-saas-cap" class="table-wrapper">
-            <table>
-              <caption id="tbl-saas-cap" style="text-align:left;padding:8px 12px;color:var(--muted)">Cloud tenant portals &amp; subscriptions</caption>
-              <thead>
-                <tr><th>Domain</th><th>Product</th><th>Client</th><th>Limits</th><th>Status</th><th>Expires</th><th>SaaS Key</th><th>Actions</th></tr>
-              </thead>
-              <tbody id="tbodySaas"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
       <!-- VIEW: APP RELEASES / AUTO-UPDATE -->
       <section id="view-releases" class="view-section hidden">
         <div class="card">
           <div class="card-hdr">
             <div>
               <h3>Desktop App Updates &amp; Auto-Update Releases</h3>
-              <p style="margin:3px 0 0;font-size:12px;color:var(--muted)">Upload Setup <span class="mono">.exe</span> to GitHub Releases or Cloudflare R2, paste the direct <span class="mono">https://</span> link here &rarr; users opening the app get the update popup automatically.</p>
+              <p style="margin:3px 0 0;font-size:12px;color:var(--muted)">Publish direct HTTPS Setup <span class="mono">.exe</span> URLs so apps and websites pull the newest build automatically.</p>
             </div>
             <button type="button" id="btnOpenReleaseDlg" class="btn btn-primary">+ Publish App Update</button>
           </div>
@@ -609,7 +715,7 @@
     </div>
   </main>
 
-  <!-- MODAL: ADMIN LOGIN -->
+  <!-- MODAL: ADMIN LOGIN (strict, no light-dismiss) -->
   <dialog id="dlgLogin" aria-labelledby="loginTitle" closedby="none">
     <div class="dlg-body">
       <h1 id="loginTitle" class="dlg-title">MBA SoftHub Command Center Sign-In</h1>
@@ -628,27 +734,34 @@
     </div>
   </dialog>
 
-  <!-- MODAL: ISSUE HARDWARE KEY & RECORD PAYMENT -->
-  <dialog id="dlgIssue" aria-labelledby="issueTitle">
+  <!-- MODAL: ISSUE V2 HARDWARE KEY & RECORD PAYMENT -->
+  <dialog id="dlgIssue" closedby="any" aria-labelledby="issueTitle">
     <form class="dlg-body" id="formIssue">
-      <h1 id="issueTitle" class="dlg-title">Issue Hardware License Key</h1>
+      <h1 id="issueTitle" class="dlg-title">Issue V2 Ed25519 Hardware License Key</h1>
       <div class="field">
         <label for="issProd">Product</label>
         <select id="issProd">
           <option value="BADUB">BA Dub Studio Pro (BADUB)</option>
           <option value="BACLIP">BA Clip Studio (BACLIP)</option>
-          <option value="PHM">Pharmigo Desktop</option>
+          <option value="PHM">Pharmigo Desktop (PHM)</option>
+          <option value="SCH">School &amp; Madrasa Desktop (SCH)</option>
+          <option value="RES">Restaurant &amp; Hotel Desktop (RES)</option>
+          <option value="SHP">Shopigo Desktop (SHP)</option>
+          <option value="BAG">BagPrint Pro (BAG)</option>
+          <option value="CHK">Hilal Atta Chakki (CHK)</option>
+          <option value="PAI">PaighamStudio (PAI)</option>
+          <option value="ALL">All V2 Desktop Products (ALL)</option>
         </select>
       </div>
       <div class="field"><label for="issName">Customer Name</label><input id="issName" required placeholder="e.g. Ali Raza" /></div>
       <div class="field"><label for="issContact">WhatsApp / Email</label><input id="issContact" placeholder="+92 3xx xxxxxxx" /></div>
-      <div class="field"><label for="issHwid">Bind Hardware ID (optional — leave blank to bind on first activation)</label><input id="issHwid" class="mono" placeholder="SHA-256 HWID hash" /></div>
+      <div class="field"><label for="issHwid">Bind Hardware ID (optional — blank binds on first activation)</label><input id="issHwid" class="mono" placeholder="SHA-256 HWID hash" /></div>
       <div class="field">
         <label for="issPlanPreset">Quick Plan Preset</label>
         <select id="issPlanPreset">
-          <option value="month1">BA Dub Studio Pro — 1 Month ($7 · 30 Days)</option>
-          <option value="month3">BA Dub Studio Pro — 3 Months ($15 · 90 Days)</option>
-          <option value="month6">BA Dub Studio Pro — 6 Months ($25 · 180 Days)</option>
+          <option value="month1">1 Month Studio Plan ($7 · 30 Days)</option>
+          <option value="month3">3 Months Studio Plan ($15 · 90 Days)</option>
+          <option value="month6">6 Months Studio Plan ($25 · 180 Days)</option>
           <option value="annual">Pro Annual ($29 · 365 Days)</option>
           <option value="custom">Custom Duration</option>
         </select>
@@ -677,66 +790,84 @@
     </form>
   </dialog>
 
-  <!-- MODAL: ISSUE CLOUD SAAS DOMAIN KEY -->
-  <dialog id="dlgSaas" aria-labelledby="saasTitle">
+  <!-- MODAL: APPROVE / ISSUE CLOUD SAAS DOMAIN KEY -->
+  <dialog id="dlgSaas" closedby="any" aria-labelledby="saasTitle">
     <form class="dlg-body" id="formSaas">
-      <h1 id="saasTitle" class="dlg-title">Issue / Renew Cloud SaaS Domain Key</h1>
+      <h1 id="saasTitle" class="dlg-title">Approve / Issue Cloud SaaS Domain Key</h1>
       <div class="field">
         <label for="saasDomain">Tenant Domain / Portal Host</label>
-        <input id="saasDomain" required class="mono" placeholder="e.g. pharmigo.mbasofthub.com or school.mbasofthub.com" />
+        <input id="saasDomain" required class="mono" placeholder="e.g. school.mbasofthub.com or instisedu.mbasofthub.com" />
+        <div id="saasHashPreview" class="kpi-sub mono" style="margin-top:3px">Normalized: — · Domain Hash8: —</div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
         <div class="field">
-          <label for="saasProd">SaaS Product Module</label>
+          <label for="saasProd">SaaS Module</label>
           <select id="saasProd">
             <option value="PHM">Pharmigo Cloud (PHM)</option>
-            <option value="SCH">School / Madrasa ERP (SCH)</option>
+            <option value="SCH">School ERP (SCH)</option>
+            <option value="MAD">Madrasa ERP (MAD)</option>
             <option value="RES">Restaurant / Hotel ERP (RES)</option>
             <option value="SHP">Shopigo / BagPrint (SHP)</option>
             <option value="ALL">Universal All SaaS (ALL)</option>
           </select>
         </div>
         <div class="field">
-          <label for="saasMonths">Subscription Plan</label>
+          <label for="saasMonths">Approval Plan</label>
           <select id="saasMonths">
-            <option value="1">1 Month</option>
-            <option value="3">3 Months</option>
-            <option value="6">6 Months</option>
-            <option value="12" selected>1 Year (12 Months)</option>
-            <option value="24">2 Years (24 Months)</option>
-            <option value="999">Lifetime Enterprise</option>
+            <option value="trial7">Grant 7-Day Free Web Trial</option>
+            <option value="1">Approve Paid — 1 Month</option>
+            <option value="3">Approve Paid — 3 Months</option>
+            <option value="6">Approve Paid — 6 Months</option>
+            <option value="12" selected>Approve Paid — 1 Year (12 Months)</option>
+            <option value="24">Approve Paid — 2 Years (24 Months)</option>
+            <option value="999">Approve Paid — Lifetime Enterprise</option>
           </select>
         </div>
       </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;color:var(--muted)">
+        <input type="checkbox" id="saasAnyCloud" /> Issue Universal Key (<span class="mono">ANYCLOUD</span> — unlocks any portal URL for this module)
+      </label>
       <div class="field"><label for="saasClient">Client / Institution Name (optional)</label><input id="saasClient" placeholder="e.g. Al-Shifa Pharmacy or Iqra Academy" /></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
         <div class="field"><label for="saasBranches">Max Branches</label><input id="saasBranches" type="number" value="50" min="1" max="250" /></div>
         <div class="field"><label for="saasCounters">Max Counters</label><input id="saasCounters" type="number" value="20" min="1" max="250" /></div>
       </div>
-      <div class="field"><label for="saasNotes">Admin Notes (optional)</label><input id="saasNotes" placeholder="Payment ref / JazzCash / Binance note" /></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="field"><label for="saasUsd">Paid USD (optional)</label><input id="saasUsd" type="number" step="0.01" min="0" value="0" /></div>
+        <div class="field">
+          <label for="saasMethod">Payment Method</label>
+          <select id="saasMethod">
+            <option value="JazzCash">JazzCash (03037700067)</option>
+            <option value="Bank Transfer">Bank Transfer</option>
+            <option value="Binance Pay">Binance Pay (64514479)</option>
+            <option value="USDT BEP20">USDT (BEP20)</option>
+          </select>
+        </div>
+      </div>
+      <div class="field"><label for="saasNotes">Admin Notes (optional)</label><input id="saasNotes" placeholder="Payment ref / approval note" /></div>
       <div class="dlg-actions">
         <button type="button" id="btnSaasCancel" class="btn">Cancel</button>
-        <button type="submit" class="btn btn-primary">Generate SaaS Key &amp; Activate</button>
+        <button type="submit" class="btn btn-emerald">Approve &amp; Activate Portal</button>
       </div>
     </form>
   </dialog>
 
-  <!-- MODAL: GENERATED LICENSE KEY RESULT -->
-  <dialog id="dlgKeyResult" aria-labelledby="resTitle">
+  <!-- MODAL: GENERATED KEY / REVOKE CODE RESULT -->
+  <dialog id="dlgKeyResult" closedby="any" aria-labelledby="resTitle">
     <div class="dlg-body">
-      <h1 id="resTitle" class="dlg-title">License Key Generated</h1>
+      <h1 id="resTitle" class="dlg-title">Key Generated</h1>
       <div id="resMeta" class="kpi-sub" style="font-size:12px"></div>
       <div class="field">
-        <label for="resKeyInput">License Key (Ready to Send)</label>
+        <label for="resKeyInput">Key / Kill-Code (Ready to Send)</label>
         <input id="resKeyInput" class="mono" readonly style="font-weight:800;color:#34d399;letter-spacing:0.04em" />
       </div>
       <div class="field">
-        <label for="resWaMsg">Customer WhatsApp / Email Activation Message</label>
-        <textarea id="resWaMsg" rows="5" readonly style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;font-family:var(--font);resize:vertical"></textarea>
+        <label for="resWaMsg">Customer WhatsApp / Email Message</label>
+        <textarea id="resWaMsg" rows="6" readonly style="resize:vertical"></textarea>
       </div>
-      <div class="dlg-actions" style="justify-content:space-between;flex-wrap:wrap">
+      <div class="dlg-actions" style="justify-content:space-between">
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button type="button" id="btnCopyResKey" class="btn btn-primary">Copy Key</button>
+          <button type="button" id="btnCopyResKey" class="btn btn-emerald">Copy Key</button>
           <button type="button" id="btnCopyResWa" class="btn">Copy WhatsApp Msg</button>
         </div>
         <button type="button" id="btnCloseRes" class="btn">Done</button>
@@ -745,7 +876,7 @@
   </dialog>
 
   <!-- MODAL: PUBLISH APP RELEASE UPDATE -->
-  <dialog id="dlgRelease" aria-labelledby="relTitle">
+  <dialog id="dlgRelease" closedby="any" aria-labelledby="relTitle">
     <form class="dlg-body" id="formRelease">
       <h1 id="relTitle" class="dlg-title">Publish Desktop App Update</h1>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
@@ -764,18 +895,18 @@
       </div>
       <div class="field">
         <label for="relUrl">Direct HTTPS Setup (.exe) Download URL</label>
-        <input id="relUrl" type="url" required class="mono" placeholder="https://github.com/.../releases/download/v3.0.1/MBA_SoftHub_BA_Dub_Studio_Pro_Setup_v3.0.1.exe" />
+        <input id="relUrl" type="url" required class="mono" placeholder="https://github.com/.../releases/download/v3.0.1/Setup.exe" />
       </div>
       <div class="field">
-        <label for="relSha">Optional Installer SHA-256 (leave blank if skipped)</label>
+        <label for="relSha">Optional Installer SHA-256</label>
         <input id="relSha" class="mono" placeholder="64-char sha256 hex digest" />
       </div>
       <div class="field">
         <label for="relNotes">What's New / Release Notes</label>
-        <textarea id="relNotes" rows="3" placeholder="Improved Urdu voice sync, faster timeline export..." style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:12px;font-family:var(--font)"></textarea>
+        <textarea id="relNotes" rows="3" placeholder="Release notes..."></textarea>
       </div>
       <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer">
-        <input type="checkbox" id="relMandatory" /> Force Mandatory Update (hide "Later" button in desktop popup)
+        <input type="checkbox" id="relMandatory" /> Force Mandatory Update
       </label>
       <div class="dlg-actions">
         <button type="button" id="btnRelCancel" class="btn">Cancel</button>
@@ -784,18 +915,82 @@
     </form>
   </dialog>
 
+  <div id="toastBar" role="status" aria-live="polite"></div>
+
   <script>
     (() => {
-      const el = (tag, cls, txt) => {
+      const el = (tag, cls, txt, label) => {
         const node = document.createElement(tag);
         if (cls) node.className = cls;
         if (txt !== undefined && txt !== null) node.textContent = String(txt);
+        if (label && tag === 'td') node.setAttribute('data-label', label);
         return node;
+      };
+      const fmtDateTime = (iso) => {
+        if (!iso) return '-';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16);
+        if (d.getUTCFullYear() >= 2090) return 'Lifetime';
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      };
+      const calcRemainingInfo = (expiresIso, statusStr = '') => {
+        const st = String(statusStr || '').toLowerCase();
+        if (['revoked', 'banned', 'suspended'].includes(st)) {
+          return { text: st.toUpperCase(), cls: 'rem-bad' };
+        }
+        if (!expiresIso) {
+          return st === 'unactivated'
+            ? { text: 'Pending Approval', cls: 'rem-muted' }
+            : { text: 'Lifetime (No Expiry)', cls: 'rem-life' };
+        }
+        const d = new Date(expiresIso);
+        if (Number.isNaN(d.getTime())) return { text: String(expiresIso), cls: 'rem-muted' };
+        if (d.getUTCFullYear() >= 2090) return { text: '∞ Lifetime', cls: 'rem-life' };
+        const diffMs = d.getTime() - Date.now();
+        if (diffMs <= 0) {
+          const agoH = Math.floor(Math.abs(diffMs) / 3600000);
+          const agoD = Math.floor(agoH / 24);
+          return { text: agoD >= 1 ? `Expired ${agoD}d ago` : `Expired ${Math.max(1, agoH)}h ago`, cls: 'rem-bad' };
+        }
+        const totalMin = Math.floor(diffMs / 60000);
+        const days = Math.floor(totalMin / 1440);
+        const hrs = Math.floor((totalMin % 1440) / 60);
+        const mins = totalMin % 60;
+        const txt = days > 0 ? `${days}d ${hrs}h left` : `${hrs}h ${mins}m left`;
+        return { text: txt, cls: days <= 3 ? 'rem-warn' : 'rem-ok' };
+      };
+      const makeTimelineTd = ({ label, startAt, expiresAt, status, fallbackExpLabel = '', extraLine = '' }) => {
+        const td = el('td', '', null, label);
+        const wrap = el('div', 'tl-cell');
+        let rem = calcRemainingInfo(expiresAt, status);
+        if (!expiresAt && fallbackExpLabel && /lifetime/i.test(fallbackExpLabel)) {
+          rem = { text: '∞ Lifetime', cls: 'rem-life' };
+        }
+        wrap.appendChild(el('span', `rem-pill ${rem.cls}`, rem.text));
+        const endStr = expiresAt ? fmtDateTime(expiresAt) : (fallbackExpLabel || '-');
+        if (startAt) wrap.appendChild(el('span', 'tl-meta', `Act: ${fmtDateTime(startAt)}`));
+        wrap.appendChild(el('span', 'tl-meta', `Exp: ${endStr}`));
+        if (extraLine) wrap.appendChild(el('span', 'tl-meta', extraLine));
+        td.appendChild(wrap);
+        return td;
+      };
+      let toastTimer = null;
+      const showToast = (msg, isErr = false) => {
+        const tb = document.getElementById('toastBar');
+        if (!tb) return;
+        tb.textContent = String(msg || '');
+        tb.classList.toggle('is-err', Boolean(isErr));
+        tb.style.display = 'block';
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { tb.style.display = 'none'; }, 4000);
       };
 
       const isSameOrigin = location.protocol.startsWith('http') && (location.pathname.startsWith('/admin') || location.hostname === 'localhost' || location.hostname === '127.0.0.1');
       let apiBase = localStorage.getItem('mba_api_base') || (isSameOrigin ? location.origin : 'https://api.mbasofthub.com');
       let adminToken = sessionStorage.getItem('mba_admin_jwt') || '';
+      let currentSaasStatusTab = 'ALL';
+      let currentLegCachedRows = [];
 
       const dlgLogin = document.getElementById('dlgLogin');
       const dlgIssue = document.getElementById('dlgIssue');
@@ -803,6 +998,19 @@
       const dlgKeyResult = document.getElementById('dlgKeyResult');
       const dlgRelease = document.getElementById('dlgRelease');
       document.getElementById('inApiUrl').value = apiBase;
+
+      // Fallback for browsers without <dialog closedby="any"> support (modern-web-guidance: light-dismiss-a-dialog)
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        [dlgIssue, dlgSaas, dlgKeyResult, dlgRelease].forEach((d) => {
+          d.addEventListener('click', (event) => {
+            if (event.target !== d) return;
+            const rect = d.getBoundingClientRect();
+            const inBox = rect.top <= event.clientY && event.clientY <= rect.top + rect.height &&
+              rect.left <= event.clientX && event.clientX <= rect.left + rect.width;
+            if (!inBox) d.close();
+          });
+        });
+      }
 
       async function copyWithFeedback(btnEl, txt, labelOrig) {
         try {
@@ -820,11 +1028,21 @@
       }
 
       function showGeneratedKeyModal({ title, meta, key, waMsg }) {
-        document.getElementById('resTitle').textContent = title || 'License Key Generated';
+        document.getElementById('resTitle').textContent = title || 'Key Generated';
         document.getElementById('resMeta').textContent = meta || '';
         document.getElementById('resKeyInput').value = key || '';
         document.getElementById('resWaMsg').value = waMsg || '';
         dlgKeyResult.showModal();
+      }
+
+      function switchView(v) {
+        document.querySelectorAll('.nav-btn[data-view]').forEach((b) => {
+          if (b.dataset.view === v) b.setAttribute('aria-current', 'page');
+          else b.removeAttribute('aria-current');
+        });
+        document.querySelectorAll('.view-section').forEach((sec) => {
+          sec.classList.toggle('hidden', sec.id !== `view-${v}`);
+        });
       }
 
       async function apiFetch(path, opts = {}) {
@@ -842,14 +1060,8 @@
         return data;
       }
 
-      // Navigation tabs
       document.querySelectorAll('.nav-btn[data-view]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          document.querySelectorAll('.nav-btn[data-view]').forEach((b) => b.removeAttribute('aria-current'));
-          btn.setAttribute('aria-current', 'page');
-          const v = btn.dataset.view;
-          document.querySelectorAll('.view-section').forEach((sec) => sec.classList.toggle('hidden', sec.id !== `view-${v}`));
-        });
+        btn.addEventListener('click', () => switchView(btn.dataset.view));
       });
 
       document.getElementById('btnTheme').addEventListener('click', () => {
@@ -864,28 +1076,101 @@
       });
 
       document.getElementById('btnOpenSettingsDlg').addEventListener('click', () => dlgLogin.showModal());
-      document.getElementById('btnOpenIssueDlg').addEventListener('click', () => {
-        document.getElementById('issProd').value = document.getElementById('productFilter').value === 'ALL' ? 'BADUB' : document.getElementById('productFilter').value;
+
+      const openV2IssueModal = () => {
+        const cur = document.getElementById('productFilter').value;
+        document.getElementById('issProd').value = ['BADUB', 'BACLIP', 'PHM', 'ALL'].includes(cur) ? cur : 'BADUB';
         dlgIssue.showModal();
-      });
+      };
+      document.getElementById('btnOpenIssueDlg').addEventListener('click', openV2IssueModal);
+      document.getElementById('btnIssueV2Top').addEventListener('click', openV2IssueModal);
       document.getElementById('btnIssueCancel').addEventListener('click', () => dlgIssue.close());
-      document.getElementById('btnOpenSaasDlg').addEventListener('click', () => {
+
+      const normalizeSaasProdSelect = (p) => {
+        const up = String(p || 'PHM').toUpperCase();
+        if (['HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY'].includes(up)) return 'RES';
+        if (['SCHOOL'].includes(up)) return 'SCH';
+        if (['PHARMIGO'].includes(up)) return 'PHM';
+        if (['SHOPIGO'].includes(up)) return 'SHP';
+        return ['PHM', 'SCH', 'MAD', 'RES', 'SHP', 'ALL'].includes(up) ? up : 'PHM';
+      };
+      const openSaasModal = (prefill = {}) => {
         document.getElementById('formSaas').reset();
-        document.getElementById('saasBranches').value = '50';
-        document.getElementById('saasCounters').value = '20';
-        document.getElementById('saasMonths').value = '12';
+        document.getElementById('saasDomain').value = prefill.domain || '';
+        document.getElementById('saasProd').value = normalizeSaasProdSelect(prefill.productCode);
+        document.getElementById('saasClient').value = prefill.clientName || '';
+        document.getElementById('saasBranches').value = String(prefill.branches || 50);
+        document.getElementById('saasCounters').value = String(prefill.counters || 20);
+        document.getElementById('saasMonths').value = prefill.plan || '12';
+        document.getElementById('saasAnyCloud').checked = false;
+        updateSaasHashPreview();
         dlgSaas.showModal();
-      });
+      };
+      function normSaasDom(raw) {
+        return String(raw || '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0].split(':')[0].trim();
+      }
+      function computeDomainHash8(domain) {
+        const d = normSaasDom(domain);
+        if (!d) return '';
+        let h1 = 0xdeadbeef ^ d.length;
+        let h2 = 0x41c6ce57 ^ d.length;
+        for (let i = 0; i < d.length; i++) {
+          const ch = d.charCodeAt(i);
+          h1 = Math.imul(h1 ^ ch, 2654435761);
+          h2 = Math.imul(h2 ^ ch, 1597334677);
+        }
+        h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+        h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+        return ((h1 ^ h2) >>> 0).toString(16).toUpperCase().padStart(8, '0');
+      }
+      function updateSaasHashPreview() {
+        const elPrev = document.getElementById('saasHashPreview');
+        if (!elPrev) return;
+        const d = normSaasDom(document.getElementById('saasDomain').value);
+        const anyC = document.getElementById('saasAnyCloud').checked;
+        if (!d && !anyC) {
+          elPrev.textContent = 'Normalized: — · Domain Hash8: —';
+          return;
+        }
+        const h = anyC ? 'ANYCLOUD' : computeDomainHash8(d);
+        elPrev.textContent = `Normalized: ${d || 'any'} · Key Target Hash: ${h}`;
+      }
+      document.getElementById('saasDomain').addEventListener('input', updateSaasHashPreview);
+      document.getElementById('saasAnyCloud').addEventListener('change', updateSaasHashPreview);
+      document.getElementById('btnOpenSaasDlg').addEventListener('click', () => openSaasModal());
+      document.getElementById('btnQuickSaas').addEventListener('click', () => openSaasModal());
       document.getElementById('btnSaasCancel').addEventListener('click', () => dlgSaas.close());
+
       document.getElementById('btnCloseRes').addEventListener('click', () => dlgKeyResult.close());
-      document.getElementById('btnCopyResKey').addEventListener('click', (e) => {
-        copyWithFeedback(e.currentTarget, document.getElementById('resKeyInput').value, 'Copy Key');
-      });
-      document.getElementById('btnCopyResWa').addEventListener('click', (e) => {
-        copyWithFeedback(e.currentTarget, document.getElementById('resWaMsg').value, 'Copy WhatsApp Msg');
-      });
+      document.getElementById('btnCopyResKey').addEventListener('click', (e) => copyWithFeedback(e.currentTarget, document.getElementById('resKeyInput').value, 'Copy Key'));
+      document.getElementById('btnCopyResWa').addEventListener('click', (e) => copyWithFeedback(e.currentTarget, document.getElementById('resWaMsg').value, 'Copy WhatsApp Msg'));
       document.getElementById('btnOpenReleaseDlg').addEventListener('click', () => dlgRelease.showModal());
       document.getElementById('btnRelCancel').addEventListener('click', () => dlgRelease.close());
+
+      document.getElementById('btnJumpPendingSaas').addEventListener('click', () => {
+        switchView('portals');
+        const pendingTab = document.querySelector('#saasStatusTabs .sub-tab[data-saas-st="PENDING"]');
+        if (pendingTab) pendingTab.click();
+      });
+
+      // SaaS Sub-tabs keyboard & click (modern-web-guidance: tabs)
+      const saasTabs = Array.from(document.querySelectorAll('#saasStatusTabs .sub-tab'));
+      saasTabs.forEach((tab, idx) => {
+        tab.addEventListener('click', () => {
+          saasTabs.forEach((t) => t.setAttribute('aria-selected', t === tab ? 'true' : 'false'));
+          currentSaasStatusTab = tab.dataset.saasSt || 'ALL';
+          tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          refreshAll();
+        });
+        tab.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            e.preventDefault();
+            const next = e.key === 'ArrowRight' ? (idx + 1) % saasTabs.length : (idx - 1 + saasTabs.length) % saasTabs.length;
+            saasTabs[next].focus();
+            saasTabs[next].click();
+          }
+        });
+      });
 
       document.getElementById('btnLoginSubmit').addEventListener('click', async () => {
         apiBase = document.getElementById('inApiUrl').value.trim() || apiBase;
@@ -907,6 +1192,13 @@
           await refreshAll();
         } catch (err) {
           errBox.textContent = err.message;
+        }
+      });
+
+      document.getElementById('inAdminSecret').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          document.getElementById('btnLoginSubmit').click();
         }
       });
 
@@ -933,35 +1225,59 @@
         dot.setAttribute('cx', String(last[0]));
         dot.setAttribute('cy', String(last[1]));
         dot.setAttribute('r', '5');
-        dot.setAttribute('fill', '#ef4444');
+        dot.setAttribute('fill', '#10b981');
         svg.appendChild(dot);
       }
 
       async function doMachineAction(payload) {
-        await apiFetch('/api/v2/admin/machines/action', { method: 'POST', body: JSON.stringify(payload) });
-        await refreshAll();
+        try {
+          const out = await apiFetch('/api/v2/admin/machines/action', { method: 'POST', body: JSON.stringify(payload) });
+          await refreshAll();
+          showToast(out.message || 'Machine action completed.');
+        } catch (err) {
+          showToast(err.message, true);
+        }
       }
 
-      async function doSaasAction(payload, showResultOnKey = false) {
-        const res = await apiFetch('/api/saas/admin/update', { method: 'POST', body: JSON.stringify(payload) });
-        await refreshAll();
-        if (showResultOnKey && res && res.licenseKey) {
-          const dom = payload.domain || (res.record && res.record.domain) || '';
-          const prod = (payload.productCode || (res.record && res.record.product_code) || 'PHM').toUpperCase();
-          const expStr = (res.record && res.record.expiresAt) || '';
-          showGeneratedKeyModal({
-            title: 'Cloud SaaS Portal Key Activated',
-            meta: `Domain: ${dom}  ·  Module: ${prod}  ·  Expires: ${expStr || 'Updated'}`,
-            key: res.licenseKey,
-            waMsg:
-              `Assalam-o-Alaikum,\nYour MBA SoftHub Cloud Portal (${prod}) is now active!\n\n` +
-              `Portal Domain: https://${dom}\n` +
-              `License Key: ${res.licenseKey}\n` +
-              `Expires: ${expStr || 'Active'}\n\n` +
-              `Open your portal URL on any phone/PC and paste this key if prompted.\nSupport WhatsApp: +1 470 685 7449 | info@mbasofthub.com`,
-          });
+      async function doSaasAction(payload, showModal = false) {
+        try {
+          const res = await apiFetch('/api/saas/admin/update', { method: 'POST', body: JSON.stringify(payload) });
+          await refreshAll();
+          showToast(res.message || 'SaaS portal updated.');
+          if (showModal && res && res.licenseKey) {
+            const dom = payload.domain || (res.record && res.record.domain) || '';
+            const prod = (payload.productCode || (res.record && res.record.product_code) || 'PHM').toUpperCase();
+            const expStr = (res.record && res.record.expiresAt) || 'Active';
+            showGeneratedKeyModal({
+              title: 'Cloud SaaS Portal Approved & Active',
+              meta: `Domain: ${dom}  ·  Module: ${prod}  ·  Expires: ${expStr}`,
+              key: res.licenseKey,
+              waMsg:
+                `Assalam-o-Alaikum,\nYour MBA SoftHub Cloud Portal (${prod}) has been APPROVED & ACTIVATED!\n\n` +
+                `Portal URL: https://${dom}\n` +
+                `Cloud Key: ${res.licenseKey}\n` +
+                `Valid Until: ${expStr}\n\n` +
+                `Open your portal on any mobile/PC and it unlocks automatically (or paste this key if prompted).\nWhatsApp Support: +1 470 685 7449 | info@mbasofthub.com`,
+            });
+          }
+          return res;
+        } catch (err) {
+          showToast(err.message, true);
+          return null;
         }
-        return res;
+      }
+
+      function buildLegacyWaMsg(row) {
+        return (
+          `Assalam-o-Alaikum ${row.customer_name || 'Customer'},\n` +
+          `Your MBA SoftHub (${row.product_code}) Official License Key is ready!\n\n` +
+          `Client: ${row.customer_name}\n` +
+          `Hardware ID (HWID8): ${row.hwid_short}\n` +
+          `Valid Until: ${row.expiry_label || 'Active'}\n` +
+          `Limits: ${row.branches || 1} Branch(es) · ${row.counters || 2} Counter(s)\n\n` +
+          `License Key:\n${row.license_key}\n\n` +
+          `Open Software -> Settings -> Subscription & Licensing -> Paste key & click Activate.\nSupport WhatsApp: +1 470 685 7449 | info@mbasofthub.com`
+        );
       }
 
       async function refreshAll() {
@@ -969,22 +1285,37 @@
         const days = document.getElementById('daysRange').value;
         const q = document.getElementById('globalSearch').value.trim();
 
-        const [ov, pay, mach, relData] = await Promise.all([
+        const [ov, pay, mach, relData, legData] = await Promise.all([
           apiFetch(`/api/v2/admin/dashboard/overview?product=${encodeURIComponent(product)}&days=${encodeURIComponent(days)}`),
           apiFetch(`/api/v2/admin/dashboard/payments?product=${encodeURIComponent(product)}&days=${encodeURIComponent(days)}`),
           apiFetch(`/api/v2/admin/machines?product=${encodeURIComponent(product)}&q=${encodeURIComponent(q)}`),
           apiFetch('/api/v2/admin/releases').catch(() => ({ releases: [] })),
+          apiFetch(`/api/v2/admin/legacy-keys?product=${encodeURIComponent(product)}&q=${encodeURIComponent(q)}`).catch(() => ({ keys: [] })),
         ]);
 
         // Overview KPIs
         document.getElementById('kpiActiveLic').textContent = ov.kpis.active_licenses;
+        document.getElementById('kpiPendingSaas').textContent = ov.kpis.pending_saas_approvals || 0;
         document.getElementById('kpiRevMonth').textContent = `$${ov.kpis.revenue_this_month_usd.toLocaleString()}`;
-        document.getElementById('kpiRevAllSub').textContent = `$${ov.kpis.revenue_all_time_usd.toLocaleString()} total all time`;
+        document.getElementById('kpiRevAllSub').textContent = `$${ov.kpis.revenue_all_time_usd.toLocaleString()} all time`;
         document.getElementById('kpiTrials').textContent = ov.kpis.trials_running;
         document.getElementById('kpiTotalPcs').textContent = ov.kpis.total_pcs;
-        document.getElementById('kpiSaasSub').textContent = `${ov.kpis.total_saas_portals} SaaS portals active`;
-        document.getElementById('onlineNowText').textContent = `${ov.kpis.online_now} online now`;
+        document.getElementById('kpiSaasSub').textContent = `${ov.kpis.total_saas_portals} SaaS portals`;
+        document.getElementById('kpiLegacyKeys').textContent = ov.kpis.legacy_keys_total || 0;
+        const onDesk = Number(ov.kpis.online_desktop || 0);
+        const onSaas = Number(ov.kpis.online_saas || 0);
+        document.getElementById('onlineNowText').textContent = `${ov.kpis.online_now || 0} online (${onDesk} PC · ${onSaas} SaaS)`;
+
+        const pendCount = Number(ov.kpis.pending_saas_approvals || 0);
+        const saasBadge = document.getElementById('navSaasPendingBadge');
+        saasBadge.textContent = String(pendCount > 0 ? pendCount : (mach.saas_domains || []).length);
+        saasBadge.className = pendCount > 0 ? 'nav-badge warn' : 'nav-badge';
         document.getElementById('navLicenseBadge').textContent = String((mach.machines || []).length);
+        document.getElementById('navLegacyBadge').textContent = String((legData.keys || []).length);
+
+        const banner = document.getElementById('pendingSaasBanner');
+        banner.classList.toggle('hidden', pendCount === 0);
+        document.getElementById('pendingBannerText').textContent = `${pendCount} Cloud SaaS portal(s) waiting for Admin Approval`;
 
         const seriesSum = (ov.revenue_series || []).reduce((a, b) => a + Number(b.amount_usd || 0), 0);
         document.getElementById('revCurveTotal').textContent = `$${seriesSum.toLocaleString()}`;
@@ -997,6 +1328,28 @@
         document.getElementById('convPaid').textContent = ov.trial_conversion.became_paid;
         document.getElementById('convEnded').textContent = ov.trial_conversion.trial_ended_not_paid;
 
+        // Overview Pending SaaS Queue
+        const pendBox = document.getElementById('pendingSaasMiniList');
+        pendBox.replaceChildren();
+        (ov.pending_saas_list || []).forEach((s) => {
+          const row = el('div', 'feed-item');
+          const left = el('div');
+          left.appendChild(el('strong', 'mono', s.domain));
+          left.appendChild(el('div', 'kpi-sub', `${s.product_code || 'PHM'} · ${s.client_name || 'Pending Portal'}`));
+          const acts = el('div', '', '');
+          acts.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
+          const bTr = el('button', 'btn btn-sm', '7d Trial');
+          bTr.type = 'button';
+          bTr.addEventListener('click', () => doSaasAction({ action: 'approve_trial', domain: s.domain, productCode: s.product_code || 'PHM', clientName: s.client_name || '' }));
+          const bAp = el('button', 'btn btn-sm btn-emerald', 'Approve + Key');
+          bAp.type = 'button';
+          bAp.addEventListener('click', () => openSaasModal({ domain: s.domain, productCode: s.product_code || 'PHM', clientName: s.client_name || '', branches: s.max_branches || 50, counters: s.max_counters || 20 }));
+          acts.append(bTr, bAp);
+          row.append(left, acts);
+          pendBox.appendChild(row);
+        });
+        if (!pendBox.childElementCount) pendBox.appendChild(el('div', 'kpi-sub', 'Zero pending SaaS domain approvals right now.'));
+
         // Expiring soon
         const expBox = document.getElementById('expiringList');
         expBox.replaceChildren();
@@ -1004,7 +1357,8 @@
           const row = el('div', 'feed-item');
           const left = el('div');
           left.appendChild(el('strong', '', lic.customer_name));
-          left.appendChild(el('div', 'kpi-sub mono', `${lic.product_code} · ${lic.license_key} · ${String(lic.expires_at).slice(0, 10)}`));
+          const rem = calcRemainingInfo(lic.expires_at, lic.status);
+          left.appendChild(el('div', 'kpi-sub mono', `${lic.product_code} · ${lic.license_key} · ${rem.text} (${fmtDateTime(lic.expires_at)})`));
           const btn = el('button', 'btn btn-sm', '+30d');
           btn.type = 'button';
           btn.addEventListener('click', () => doMachineAction({ action: 'extend_license', license_key: lic.license_key, extend_days: 30 }));
@@ -1020,16 +1374,17 @@
             const row = el('div', 'feed-item');
             const left = el('div');
             left.appendChild(el('strong', '', `${ev.product_code} · ${ev.event_type}`));
-            left.appendChild(el('div', 'kpi-sub mono', `${ev.pc_name || ev.hwid_hash || ev.domain || 'Web'} · ${ev.ip_address || ''} (${ev.country || ''})`));
+            left.appendChild(el('div', 'kpi-sub mono', `${ev.pc_name || ev.domain || ev.hwid_hash || 'Web'} · ${ev.ip_address || ''} (${ev.country || ''})`));
             const right = el('span', 'kpi-sub', new Date(ev.created_at).toLocaleString());
             row.append(left, right);
             container.appendChild(row);
           });
+          if (!container.childElementCount) container.appendChild(el('div', 'kpi-sub', 'No activity events yet.'));
         };
         renderAct(document.getElementById('activityMiniList'));
         renderAct(document.getElementById('activityFullList'));
 
-        // Machines Table (safe DOM textContent only)
+        // Machines Table
         const tbMach = document.getElementById('tbodyMachines');
         tbMach.replaceChildren();
         (mach.machines || []).forEach((m) => {
@@ -1037,14 +1392,21 @@
           const th = el('th', '', `${m.hwid_hash.slice(0, 16)}...`);
           th.title = m.hwid_hash;
           tr.appendChild(th);
-          const tdProd = el('td'); tdProd.appendChild(el('span', 'tag tag-prod', m.product_code)); tr.appendChild(tdProd);
-          tr.appendChild(el('td', '', `${m.pc_name || 'PC'} (${m.os_info || ''})`));
-          tr.appendChild(el('td', '', m.customer_name || m.customer_contact || '-'));
-          const tdSt = el('td'); tdSt.appendChild(el('span', `tag tag-${m.status}`, m.status)); tr.appendChild(tdSt);
-          const expTxt = m.license_key ? m.license_key : (m.trial_expires_at ? String(m.trial_expires_at).slice(0, 16).replace('T', ' ') : '-');
-          tr.appendChild(el('td', 'mono', expTxt));
-          const tdAct = el('td');
-          const bBan = el('button', 'btn btn-sm', m.status === 'banned' ? 'Restore' : 'Ban');
+          const tdProd = el('td', '', null, 'Product'); tdProd.appendChild(el('span', 'tag tag-prod', m.product_code)); tr.appendChild(tdProd);
+          tr.appendChild(el('td', '', `${m.pc_name || 'PC'} (${m.os_info || ''})`, 'PC / OS'));
+          tr.appendChild(el('td', '', m.customer_name || m.customer_contact || '-', 'Customer'));
+          const tdSt = el('td', '', null, 'Status'); tdSt.appendChild(el('span', `tag tag-${m.status}`, m.status)); tr.appendChild(tdSt);
+          const mStart = m.activated_at || m.license_activated_at || m.trial_started_at || m.first_seen_at;
+          const mExp = m.effective_expires_at || m.trial_expires_at;
+          const mExtra = [
+            m.online ? '🟢 LIVE NOW' : (m.last_heartbeat_at ? `Seen: ${fmtDateTime(m.last_heartbeat_at)}` : ''),
+            m.ip_address ? `${m.ip_address} (${m.country || 'PK'})` : '',
+            m.plan_name,
+            m.license_key,
+          ].filter(Boolean).join(' · ');
+          tr.appendChild(makeTimelineTd({ label: 'Active Period & Remaining', startAt: mStart, expiresAt: mExp, status: m.status, extraLine: mExtra }));
+          const tdAct = el('td', '', null, 'Actions');
+          const bBan = el('button', `btn btn-sm ${m.status === 'banned' ? 'btn-emerald' : 'btn-danger'}`, m.status === 'banned' ? 'Restore' : 'Ban');
           bBan.type = 'button';
           bBan.addEventListener('click', () => doMachineAction({
             action: m.status === 'banned' ? 'unban_machine' : 'ban_machine',
@@ -1065,24 +1427,24 @@
           tbMach.appendChild(tr);
         });
 
-        // Licenses Table
+        // V2 Licenses Table
         const tbLic = document.getElementById('tbodyLicenses');
         tbLic.replaceChildren();
         (mach.licenses || []).forEach((l) => {
           const tr = el('tr');
           tr.appendChild(el('th', '', l.license_key));
-          const tdP = el('td'); tdP.appendChild(el('span', 'tag tag-prod', l.product_code)); tr.appendChild(tdP);
-          tr.appendChild(el('td', '', `${l.customer_name} (${l.customer_contact || '-'})`));
-          tr.appendChild(el('td', '', l.plan_name));
+          const tdP = el('td', '', null, 'Product'); tdP.appendChild(el('span', 'tag tag-prod', l.product_code)); tr.appendChild(tdP);
+          tr.appendChild(el('td', '', `${l.customer_name} (${l.customer_contact || '-'})`, 'Customer'));
+          tr.appendChild(el('td', '', l.plan_name, 'Plan'));
           const bound = Array.isArray(l.bound_hwids) ? l.bound_hwids.length : 0;
-          tr.appendChild(el('td', 'mono', `${bound}/${l.max_pcs}`));
-          const tdSt = el('td'); tdSt.appendChild(el('span', `tag tag-${l.status}`, l.status)); tr.appendChild(tdSt);
-          tr.appendChild(el('td', 'mono', l.expires_at ? String(l.expires_at).slice(0, 10) : 'Lifetime'));
-          const tdAct = el('td');
+          tr.appendChild(el('td', 'mono', `${bound}/${l.max_pcs}`, 'Bound PCs'));
+          const tdSt = el('td', '', null, 'Status'); tdSt.appendChild(el('span', `tag tag-${l.status}`, l.status)); tr.appendChild(tdSt);
+          tr.appendChild(makeTimelineTd({ label: 'Duration & Remaining', startAt: l.created_at, expiresAt: l.expires_at, status: l.status }));
+          const tdAct = el('td', '', null, 'Actions');
           const bCopy = el('button', 'btn btn-sm', 'Copy');
           bCopy.type = 'button';
           bCopy.addEventListener('click', (e) => copyWithFeedback(e.currentTarget, l.license_key || '', 'Copy'));
-          const bRev = el('button', 'btn btn-sm', l.status === 'active' ? 'Revoke' : 'Restore');
+          const bRev = el('button', `btn btn-sm ${l.status === 'active' ? 'btn-danger' : 'btn-emerald'}`, l.status === 'active' ? 'Revoke' : 'Restore');
           bRev.type = 'button';
           bRev.style.marginLeft = '4px';
           bRev.addEventListener('click', () => doMachineAction({
@@ -1101,6 +1463,183 @@
           tr.appendChild(tdAct);
           tbLic.appendChild(tr);
         });
+
+        // SaaS Approvals & Portals Table
+        const tbSaas = document.getElementById('tbodySaas');
+        tbSaas.replaceChildren();
+        const saasModFilter = (document.getElementById('saasProdFilter').value || 'ALL').toUpperCase();
+        (mach.saas_domains || []).filter((s) => {
+          const pc = String(s.product_code || 'PHM').toUpperCase();
+          if (saasModFilter !== 'ALL') {
+            if (saasModFilter === 'SCH' && !['SCH', 'SCHOOL', 'MAD'].includes(pc)) return false;
+            else if (saasModFilter === 'MAD' && !['MAD', 'SCH', 'SCHOOL'].includes(pc)) return false;
+            else if (saasModFilter === 'PHM' && !['PHM', 'PHARMIGO'].includes(pc)) return false;
+            else if (saasModFilter === 'RES' && !['RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY'].includes(pc)) return false;
+            else if (saasModFilter === 'SHP' && !['SHP', 'SHOPIGO', 'BAG'].includes(pc)) return false;
+            else if (!['SCH', 'MAD', 'PHM', 'RES', 'SHP'].includes(saasModFilter) && pc !== saasModFilter) return false;
+          }
+          const stKey = s.status || 'unactivated';
+          if (currentSaasStatusTab === 'PENDING' && stKey !== 'unactivated' && stKey !== 'expired') return false;
+          if (currentSaasStatusTab === 'ACTIVE' && stKey !== 'active') return false;
+          if (currentSaasStatusTab === 'TRIAL' && stKey !== 'trial') return false;
+          if (currentSaasStatusTab === 'REVOKED' && stKey !== 'revoked') return false;
+          return true;
+        }).forEach((s) => {
+          const tr = el('tr');
+          const thDom = el('th', '', null);
+          thDom.appendChild(el('div', '', s.domain));
+          const liveMeta = [
+            s.online ? '🟢 LIVE' : `Seen: ${fmtDateTime(s.last_seen_at)}`,
+            `Hash: ${s.domainHash || computeDomainHash8(s.domain)}`,
+            s.last_ip ? `${s.last_ip} (${s.last_country || 'PK'})` : '',
+            s.ping_count ? `${s.ping_count} pings` : '',
+          ].filter(Boolean).join(' · ');
+          thDom.appendChild(el('div', 'tl-meta', liveMeta));
+          tr.appendChild(thDom);
+          const tdPr = el('td', '', null, 'Product'); tdPr.appendChild(el('span', 'tag tag-prod', s.product_code || 'PHM')); tr.appendChild(tdPr);
+          tr.appendChild(el('td', '', s.client_name || '-', 'Client'));
+          tr.appendChild(el('td', 'mono', `${s.max_branches || 1}B / ${s.max_counters || 1}C`, 'Limits'));
+          const stKey = s.status || 'unactivated';
+          const tdSt = el('td', '', null, 'Status'); tdSt.appendChild(el('span', `tag tag-${stKey}`, stKey === 'unactivated' ? 'pending approval' : stKey)); tr.appendChild(tdSt);
+          tr.appendChild(makeTimelineTd({ label: 'Active Period & Remaining', startAt: s.updated_at || s.created_at, expiresAt: s.expires_at, status: stKey }));
+          const tdKey = el('td', 'mono key-trunc', s.license_key || '-', 'SaaS Key');
+          if (s.license_key) tdKey.title = s.license_key;
+          tr.appendChild(tdKey);
+          const tdAct = el('td', '', null, 'Controls');
+
+          const bApp = el('button', 'btn btn-sm btn-emerald', stKey === 'active' ? 'Renew / Edit' : 'Approve + Key');
+          bApp.type = 'button';
+          bApp.addEventListener('click', () => openSaasModal({ domain: s.domain, productCode: s.product_code || 'PHM', clientName: s.client_name || '', branches: s.max_branches || 50, counters: s.max_counters || 20 }));
+
+          const bTri = el('button', 'btn btn-sm', '7d Trial');
+          bTri.type = 'button';
+          bTri.style.marginLeft = '4px';
+          bTri.addEventListener('click', () => doSaasAction({ action: 'approve_trial', domain: s.domain, clientName: s.client_name || '', productCode: s.product_code || 'PHM' }));
+
+          const bCopyS = el('button', 'btn btn-sm', 'Copy');
+          bCopyS.type = 'button';
+          bCopyS.style.marginLeft = '4px';
+          bCopyS.disabled = !s.license_key;
+          bCopyS.addEventListener('click', (e) => copyWithFeedback(e.currentTarget, s.license_key || '', 'Copy'));
+
+          const bRevS = el('button', `btn btn-sm ${stKey === 'revoked' ? 'btn-emerald' : 'btn-danger'}`, stKey === 'revoked' ? 'Restore' : 'Revoke');
+          bRevS.type = 'button';
+          bRevS.style.marginLeft = '4px';
+          bRevS.addEventListener('click', () => doSaasAction({
+            action: stKey === 'revoked' ? 'activate' : 'revoke',
+            domain: s.domain,
+            clientName: s.client_name || '',
+            productCode: s.product_code || 'PHM',
+            durationMonths: 12,
+          }, stKey === 'revoked'));
+
+          const bDelS = el('button', 'btn btn-sm', 'Del');
+          bDelS.type = 'button';
+          bDelS.style.marginLeft = '4px';
+          bDelS.addEventListener('click', async () => {
+            if (bDelS.dataset.armed !== '1') {
+              bDelS.dataset.armed = '1';
+              bDelS.textContent = 'Confirm?';
+              setTimeout(() => { if (bDelS.isConnected) { bDelS.dataset.armed = ''; bDelS.textContent = 'Del'; } }, 3000);
+              return;
+            }
+            await doSaasAction({ action: 'delete', domain: s.domain });
+          });
+
+          tdAct.append(bApp, bTri, bCopyS, bRevS, bDelS);
+          tr.appendChild(tdAct);
+          tbSaas.appendChild(tr);
+        });
+
+        // D:\school Legacy / ERP HWID Keys Table
+        const legStatusVal = document.getElementById('legStatusFilter').value;
+        currentLegCachedRows = (legData.keys || []).filter((k) => legStatusVal === 'ALL' || k.status === legStatusVal);
+        const tbLeg = document.getElementById('tbodyLegacyKeys');
+        tbLeg.replaceChildren();
+        currentLegCachedRows.forEach((row) => {
+          const tr = el('tr');
+          tr.appendChild(el('th', '', row.license_key));
+          const tdPr = el('td', '', null, 'Product'); tdPr.appendChild(el('span', 'tag tag-prod', row.product_code)); tr.appendChild(tdPr);
+          tr.appendChild(el('td', '', `${row.customer_name}${row.customer_contact ? ' · ' + row.customer_contact : ''}`, 'Client'));
+          tr.appendChild(el('td', 'mono', row.hwid_short, 'HWID8'));
+          tr.appendChild(el('td', 'mono', `${row.branches || 1}B / ${row.counters || 2}C`, 'Limits'));
+          const tdSt = el('td', '', null, 'Status'); tdSt.appendChild(el('span', `tag tag-${row.status}`, row.status)); tr.appendChild(tdSt);
+          tr.appendChild(makeTimelineTd({ label: 'Duration & Remaining', startAt: row.updated_at || row.created_at, expiresAt: row.expires_at, status: row.status, fallbackExpLabel: row.expiry_label || '' }));
+          const tdAct = el('td', '', null, 'Controls');
+
+          const bCopy = el('button', 'btn btn-sm', 'Copy');
+          bCopy.type = 'button';
+          bCopy.addEventListener('click', (e) => copyWithFeedback(e.currentTarget, row.license_key, 'Copy'));
+
+          const bWa = el('button', 'btn btn-sm', 'WA');
+          bWa.type = 'button';
+          bWa.style.marginLeft = '4px';
+          bWa.addEventListener('click', () => {
+            showGeneratedKeyModal({
+              title: `${row.product_code} License Key Ready`,
+              meta: `Client: ${row.customer_name} · HWID8: ${row.hwid_short} · Valid: ${row.expiry_label || 'Active'}`,
+              key: row.license_key,
+              waMsg: buildLegacyWaMsg(row),
+            });
+          });
+
+          const isRev = row.status === 'revoked';
+          const bToggle = el('button', `btn btn-sm ${isRev ? 'btn-emerald' : 'btn-danger'}`, isRev ? 'Re-Activate (+1Y)' : 'Revoke');
+          bToggle.type = 'button';
+          bToggle.style.marginLeft = '4px';
+          bToggle.addEventListener('click', async () => {
+            try {
+              const out = await apiFetch('/api/v2/admin/legacy-keys/action', {
+                method: 'POST',
+                body: JSON.stringify({ action: isRev ? 'reactivate' : 'revoke', id: row.id, duration_months: 12 }),
+              });
+              await refreshAll();
+              showToast(isRev ? 'License key re-activated.' : 'License revoked & kill-code generated.');
+              if (!isRev && out && out.revoke_key) {
+                showGeneratedKeyModal({
+                  title: 'Kill-Code Generated & Cloud Revoked',
+                  meta: `Client: ${row.customer_name} · Product: ${row.product_code} · HWID: ${row.hwid_short}`,
+                  key: out.revoke_key,
+                  waMsg:
+                    `MBA SOFTWARE HUB - LICENSE SUSPENDED\nClient: ${row.customer_name}\nProduct: ${row.product_code}\nHWID: ${row.hwid_short}\n\n` +
+                    `Revocation Kill-Code:\n${out.revoke_key}\n\nWhatsApp Support: +1 470 685 7449`,
+                });
+              }
+            } catch (err) {
+              showToast(err.message || 'Legacy key update failed.', true);
+            }
+          });
+
+          const bDel = el('button', 'btn btn-sm', 'Del');
+          bDel.type = 'button';
+          bDel.style.marginLeft = '4px';
+          bDel.addEventListener('click', async () => {
+            if (bDel.dataset.armed !== '1') {
+              bDel.dataset.armed = '1';
+              bDel.textContent = 'Confirm?';
+              setTimeout(() => { if (bDel.isConnected) { bDel.dataset.armed = ''; bDel.textContent = 'Del'; } }, 3000);
+              return;
+            }
+            try {
+              await apiFetch('/api/v2/admin/legacy-keys/action', { method: 'POST', body: JSON.stringify({ action: 'delete', id: row.id }) });
+              await refreshAll();
+              showToast('Legacy key removed from database.');
+            } catch (err) {
+              showToast(err.message || 'Delete failed.', true);
+            }
+          });
+
+          tdAct.append(bCopy, bWa, bToggle, bDel);
+          tr.appendChild(tdAct);
+          tbLeg.appendChild(tr);
+        });
+        if (!tbLeg.childElementCount) {
+          const trE = el('tr');
+          const tdE = el('td', 'kpi-sub', 'No D:\\school software keys recorded yet. Generate your first MBA-* key above.');
+          tdE.colSpan = 8;
+          trE.appendChild(tdE);
+          tbLeg.appendChild(trE);
+        }
 
         // Payments & Funnel
         document.getElementById('payRevVal').textContent = `$${pay.summary.revenue_usd.toLocaleString()}`;
@@ -1151,117 +1690,108 @@
         (pay.payments || []).forEach((p) => {
           const tr = el('tr');
           tr.appendChild(el('th', '', String(p.paid_at || p.created_at).slice(0, 10)));
-          const tdPr = el('td'); tdPr.appendChild(el('span', 'tag tag-prod', p.product_code)); tr.appendChild(tdPr);
-          tr.appendChild(el('td', '', p.customer_name));
-          tr.appendChild(el('td', '', p.payment_method));
-          tr.appendChild(el('td', 'mono', `$${Number(p.amount_usd || 0).toFixed(2)}`));
-          tr.appendChild(el('td', 'mono', `Rs ${Number(p.amount_pkr || 0).toLocaleString()}`));
-          tr.appendChild(el('td', 'mono', p.license_key || '-'));
+          const tdPr = el('td', '', null, 'Product'); tdPr.appendChild(el('span', 'tag tag-prod', p.product_code)); tr.appendChild(tdPr);
+          tr.appendChild(el('td', '', p.customer_name, 'Customer'));
+          tr.appendChild(el('td', '', p.payment_method, 'Method'));
+          tr.appendChild(el('td', 'mono', `$${Number(p.amount_usd || 0).toFixed(2)}`, 'USD'));
+          tr.appendChild(el('td', 'mono', `Rs ${Number(p.amount_pkr || 0).toLocaleString()}`, 'PKR'));
+          tr.appendChild(el('td', 'mono', p.license_key || '-', 'Key'));
           tbPay.appendChild(tr);
         });
 
-        // SaaS Portals
-        const tbSaas = document.getElementById('tbodySaas');
-        tbSaas.replaceChildren();
-        const saasFilter = (document.getElementById('saasProdFilter').value || 'ALL').toUpperCase();
-        (mach.saas_domains || []).filter((s) => {
-          if (saasFilter === 'ALL') return true;
-          const pc = String(s.product_code || 'PHM').toUpperCase();
-          if (saasFilter === 'SCH') return ['SCH', 'MAD', 'SCHOOL'].includes(pc);
-          if (saasFilter === 'PHM') return ['PHM', 'PHARMIGO'].includes(pc);
-          return pc === saasFilter;
-        }).forEach((s) => {
-          const tr = el('tr');
-          tr.appendChild(el('th', '', s.domain));
-          const tdPr = el('td'); tdPr.appendChild(el('span', 'tag tag-prod', s.product_code || 'PHM')); tr.appendChild(tdPr);
-          tr.appendChild(el('td', '', s.client_name || '-'));
-          tr.appendChild(el('td', 'mono', `${s.max_branches || 1}B / ${s.max_counters || 1}C`));
-          const stKey = s.status || 'unactivated';
-          const tdSt = el('td'); tdSt.appendChild(el('span', `tag tag-${stKey}`, stKey)); tr.appendChild(tdSt);
-          const expTxt = s.expires_at ? (new Date(s.expires_at).getUTCFullYear() >= 2090 ? 'Lifetime' : String(s.expires_at).slice(0, 10)) : '-';
-          tr.appendChild(el('td', 'mono', expTxt));
-          tr.appendChild(el('td', 'mono', s.license_key || '-'));
-          const tdAct = el('td');
-          const bCopyS = el('button', 'btn btn-sm', 'Copy');
-          bCopyS.type = 'button';
-          bCopyS.disabled = !s.license_key;
-          bCopyS.addEventListener('click', (e) => copyWithFeedback(e.currentTarget, s.license_key || '', 'Copy'));
-          const bYr = el('button', 'btn btn-sm', '+1 Yr');
-          bYr.type = 'button';
-          bYr.style.marginLeft = '4px';
-          bYr.addEventListener('click', () => doSaasAction({
-            action: 'activate',
-            domain: s.domain,
-            clientName: s.client_name || '',
-            productCode: s.product_code || 'PHM',
-            durationMonths: 12,
-            branches: s.max_branches || 50,
-            counters: s.max_counters || 20,
-          }, true));
-          const bRevS = el('button', 'btn btn-sm', s.status === 'revoked' ? 'Restore' : 'Revoke');
-          bRevS.type = 'button';
-          bRevS.style.marginLeft = '4px';
-          bRevS.addEventListener('click', () => doSaasAction({
-            action: s.status === 'revoked' ? 'activate' : 'revoke',
-            domain: s.domain,
-            clientName: s.client_name || '',
-            productCode: s.product_code || 'PHM',
-            durationMonths: 12,
-          }, s.status === 'revoked'));
-          const bDelS = el('button', 'btn btn-sm', 'Delete');
-          bDelS.type = 'button';
-          bDelS.style.marginLeft = '4px';
-          bDelS.addEventListener('click', async () => {
-            if (bDelS.dataset.armed !== '1') {
-              bDelS.dataset.armed = '1';
-              bDelS.textContent = 'Confirm?';
-              setTimeout(() => { if (bDelS.isConnected) { bDelS.dataset.armed = ''; bDelS.textContent = 'Delete'; } }, 3000);
-              return;
-            }
-            await doSaasAction({ action: 'delete', domain: s.domain });
-          });
-          tdAct.append(bCopyS, bYr, bRevS, bDelS);
-          tr.appendChild(tdAct);
-          tbSaas.appendChild(tr);
-        });
-
-        // Desktop App Releases
+        // Releases
         const tbRel = document.getElementById('tbodyReleases');
-        if (tbRel) {
-          tbRel.replaceChildren();
-          (relData && relData.releases ? relData.releases : []).forEach((r) => {
-            const tr = el('tr');
-            const tdPr = el('td'); tdPr.appendChild(el('span', 'tag tag-prod', r.product_code)); tr.appendChild(tdPr);
-            tr.appendChild(el('th', '', `v${r.version}`));
-            const tdMand = el('td'); tdMand.appendChild(el('span', `tag ${r.is_mandatory ? 'tag-revoked' : 'tag-active'}`, r.is_mandatory ? 'Mandatory' : 'Optional')); tr.appendChild(tdMand);
-            tr.appendChild(el('td', 'mono', String(r.download_url || '').slice(0, 48) + (String(r.download_url || '').length > 48 ? '...' : '')));
-            tr.appendChild(el('td', '', String(r.release_notes || '-').slice(0, 60)));
-            tr.appendChild(el('td', 'mono', r.updated_at ? String(r.updated_at).slice(0, 10) : '-'));
-            const tdAct = el('td');
-            const bEdit = el('button', 'btn btn-sm', 'Update');
-            bEdit.type = 'button';
-            bEdit.addEventListener('click', () => {
-              document.getElementById('relProd').value = r.product_code || 'BADUB';
-              document.getElementById('relVer').value = r.version || '3.0.1';
-              document.getElementById('relUrl').value = r.download_url || '';
-              document.getElementById('relSha').value = r.sha256 || '';
-              document.getElementById('relNotes').value = r.release_notes || '';
-              document.getElementById('relMandatory').checked = Boolean(r.is_mandatory);
-              dlgRelease.showModal();
-            });
-            tdAct.appendChild(bEdit);
-            tr.appendChild(tdAct);
-            tbRel.appendChild(tr);
+        tbRel.replaceChildren();
+        (relData && relData.releases ? relData.releases : []).forEach((r) => {
+          const tr = el('tr');
+          const tdPr = el('td', '', null, 'Product'); tdPr.appendChild(el('span', 'tag tag-prod', r.product_code)); tr.appendChild(tdPr);
+          tr.appendChild(el('th', '', `v${r.version}`));
+          const tdMand = el('td', '', null, 'Mandatory'); tdMand.appendChild(el('span', `tag ${r.is_mandatory ? 'tag-revoked' : 'tag-active'}`, r.is_mandatory ? 'Mandatory' : 'Optional')); tr.appendChild(tdMand);
+          tr.appendChild(el('td', 'mono', String(r.download_url || '').slice(0, 48) + (String(r.download_url || '').length > 48 ? '...' : ''), 'Installer URL'));
+          tr.appendChild(el('td', '', String(r.release_notes || '-').slice(0, 60), 'Notes'));
+          tr.appendChild(el('td', 'mono', r.updated_at ? String(r.updated_at).slice(0, 10) : '-', 'Updated'));
+          const tdAct = el('td', '', null, 'Actions');
+          const bEdit = el('button', 'btn btn-sm', 'Update');
+          bEdit.type = 'button';
+          bEdit.addEventListener('click', () => {
+            document.getElementById('relProd').value = r.product_code || 'BADUB';
+            document.getElementById('relVer').value = r.version || '3.0.1';
+            document.getElementById('relUrl').value = r.download_url || '';
+            document.getElementById('relSha').value = r.sha256 || '';
+            document.getElementById('relNotes').value = r.release_notes || '';
+            document.getElementById('relMandatory').checked = Boolean(r.is_mandatory);
+            dlgRelease.showModal();
           });
-          if (!tbRel.childElementCount) {
-            const trEmpty = el('tr');
-            const tdEmpty = el('td', 'kpi-sub', 'No release published yet. Click "+ Publish App Update" to announce v3.0.1.');
-            tdEmpty.colSpan = 7;
-            trEmpty.appendChild(tdEmpty);
-            tbRel.appendChild(trEmpty);
-          }
-        }
+          tdAct.appendChild(bEdit);
+          tr.appendChild(tdAct);
+          tbRel.appendChild(tr);
+        });
       }
+
+      // Live Legacy Form Helpers
+      document.getElementById('legProd').addEventListener('change', (e) => {
+        document.getElementById('legCustomBox').classList.toggle('hidden', e.target.value !== 'CUSTOM');
+      });
+      document.getElementById('legDuration').addEventListener('change', (e) => {
+        document.getElementById('legCustomDateBox').classList.toggle('hidden', e.target.value !== 'custom_date');
+      });
+      document.getElementById('legHwid').addEventListener('input', (e) => {
+        const clean8 = String(e.target.value || '').replace(/[^A-Za-z0-9]/g, '').slice(-8).toUpperCase();
+        document.getElementById('legNormBadge').textContent = clean8 ? `HWID8: ${clean8}` : 'HWID8: READY';
+      });
+
+      document.getElementById('formLegacyIssue').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        try {
+          const selProd = document.getElementById('legProd').value;
+          const prod = selProd === 'CUSTOM'
+            ? (document.getElementById('legCustomCode').value.trim().toUpperCase() || 'CUST')
+            : selProd;
+          const dur = document.getElementById('legDuration').value;
+          const out = await apiFetch('/api/v2/admin/legacy-keys/issue', {
+            method: 'POST',
+            body: JSON.stringify({
+              product_code: prod,
+              hwid: document.getElementById('legHwid').value.trim(),
+              customer_name: document.getElementById('legClient').value.trim(),
+              customer_contact: document.getElementById('legContact').value.trim(),
+              duration_months: dur,
+              custom_date: document.getElementById('legCustomDate').value,
+              branches: Number(document.getElementById('legBranches').value || 1),
+              counters: Number(document.getElementById('legCounters').value || 2),
+              amount_usd: Number(document.getElementById('legUsd').value || 0),
+              amount_pkr: Number(document.getElementById('legPkr').value || 0),
+              payment_method: document.getElementById('legMethod').value,
+            }),
+          });
+          await refreshAll();
+          if (out && out.key) {
+            const r = out.key;
+            document.getElementById('legResKey').textContent = r.license_key;
+            document.getElementById('legResMeta').textContent = `${r.product_code} · HWID8: ${r.hwid_short} · Valid: ${r.expiry_label}`;
+            document.getElementById('legInstantResult').classList.remove('hidden');
+            document.getElementById('btnLegCopyKey').onclick = (e) => copyWithFeedback(e.currentTarget, r.license_key, 'Copy Key');
+            document.getElementById('btnLegCopyWa').onclick = (e) => copyWithFeedback(e.currentTarget, buildLegacyWaMsg(r), 'Copy WhatsApp Activation Msg');
+            showToast(`Key generated: ${r.license_key}`);
+          }
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+
+      document.getElementById('btnExportLegacyCsv').addEventListener('click', () => {
+        if (!currentLegCachedRows.length) return;
+        const esc = (v) => `"${String(v || '').replace(/"/g, '""')}"`;
+        const lines = ['License Key,Product,Client,Contact,HWID8,Branches,Counters,Status,Expiry'];
+        currentLegCachedRows.forEach((r) => {
+          lines.push([r.license_key, r.product_code, r.customer_name, r.customer_contact, r.hwid_short, r.branches, r.counters, r.status, r.expiry_label].map(esc).join(','));
+        });
+        const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `MBA_D_School_Keys_${new Date().toISOString().slice(0, 10)}.csv`;
+        a.click();
+      });
 
       const PLAN_PRESETS = {
         month1: { days: 30, usd: 7, name: '1 Month Pro' },
@@ -1280,78 +1810,89 @@
 
       document.getElementById('formIssue').addEventListener('submit', async (ev) => {
         ev.preventDefault();
-        const presetKey = elPreset.value;
-        const daysNum = Number(document.getElementById('issDays').value || 30);
-        const planLabel = (PLAN_PRESETS[presetKey] && PLAN_PRESETS[presetKey].name) || `${daysNum}-Day License`;
-        const prodVal = document.getElementById('issProd').value;
-        const custName = document.getElementById('issName').value;
-        const usdVal = Number(document.getElementById('issUsd').value || 0);
-        const out = await apiFetch('/api/v2/admin/licenses/issue', {
-          method: 'POST',
-          body: JSON.stringify({
-            product_code: prodVal,
-            customer_name: custName,
-            customer_contact: document.getElementById('issContact').value,
-            bind_hwid: document.getElementById('issHwid').value.trim(),
-            plan_name: planLabel,
-            duration_days: daysNum,
-            max_pcs: Number(document.getElementById('issPcs').value || 1),
-            amount_usd: usdVal,
-            payment_method: document.getElementById('issMethod').value,
-          }),
-        });
-        dlgIssue.close();
-        await refreshAll();
-        if (out && out.license && out.license.license_key) {
-          const expStr = out.license.expires_at ? String(out.license.expires_at).slice(0, 10) : `${daysNum}d`;
-          showGeneratedKeyModal({
-            title: 'Desktop License Key Ready',
-            meta: `Customer: ${custName}  ·  Plan: ${planLabel} ($${usdVal})  ·  Expires: ${expStr}`,
-            key: out.license.license_key,
-            waMsg:
-              `Assalam-o-Alaikum ${custName},\nYour MBA SoftHub (${prodVal}) license key is ready!\n\n` +
-              `Plan: ${planLabel} (${daysNum} Days)\n` +
-              `License Key: ${out.license.license_key}\n` +
-              `Expires: ${expStr}\n\n` +
-              `Open the app -> paste key in Activation Popup -> click Activate Key.\nSupport WhatsApp: +1 470 685 7449 | info@mbasofthub.com`,
+        try {
+          const presetKey = elPreset.value;
+          const daysNum = Number(document.getElementById('issDays').value || 30);
+          const planLabel = (PLAN_PRESETS[presetKey] && PLAN_PRESETS[presetKey].name) || `${daysNum}-Day License`;
+          const prodVal = document.getElementById('issProd').value;
+          const custName = document.getElementById('issName').value;
+          const usdVal = Number(document.getElementById('issUsd').value || 0);
+          const out = await apiFetch('/api/v2/admin/licenses/issue', {
+            method: 'POST',
+            body: JSON.stringify({
+              product_code: prodVal,
+              customer_name: custName,
+              customer_contact: document.getElementById('issContact').value,
+              bind_hwid: document.getElementById('issHwid').value.trim(),
+              plan_name: planLabel,
+              duration_days: daysNum,
+              max_pcs: Number(document.getElementById('issPcs').value || 1),
+              amount_usd: usdVal,
+              payment_method: document.getElementById('issMethod').value,
+            }),
           });
+          dlgIssue.close();
+          await refreshAll();
+          showToast(`Issued V2 license key for ${custName}`);
+          if (out && out.license && out.license.license_key) {
+            const expStr = out.license.expires_at ? String(out.license.expires_at).slice(0, 10) : `${daysNum}d`;
+            showGeneratedKeyModal({
+              title: 'Desktop License Key Ready',
+              meta: `Customer: ${custName}  ·  Plan: ${planLabel} ($${usdVal})  ·  Expires: ${expStr}`,
+              key: out.license.license_key,
+              waMsg:
+                `Assalam-o-Alaikum ${custName},\nYour MBA SoftHub (${prodVal}) license key is ready!\n\n` +
+                `Plan: ${planLabel} (${daysNum} Days)\nLicense Key: ${out.license.license_key}\nExpires: ${expStr}\n\n` +
+                `Open the app -> paste key in Activation Popup -> click Activate Key.\nSupport WhatsApp: +1 470 685 7449 | info@mbasofthub.com`,
+            });
+          }
+        } catch (err) {
+          showToast(err.message, true);
         }
       });
 
       document.getElementById('formSaas').addEventListener('submit', async (ev) => {
         ev.preventDefault();
-        const domainVal = document.getElementById('saasDomain').value.trim();
+        const planChoice = document.getElementById('saasMonths').value;
         const payload = {
-          action: 'activate',
-          domain: domainVal,
+          action: planChoice === 'trial7' ? 'approve_trial' : 'activate',
+          domain: normSaasDom(document.getElementById('saasDomain').value),
           productCode: document.getElementById('saasProd').value,
-          durationMonths: document.getElementById('saasMonths').value,
+          durationMonths: planChoice === 'trial7' ? 1 : planChoice,
+          anyCloud: document.getElementById('saasAnyCloud').checked,
           clientName: document.getElementById('saasClient').value.trim(),
           branches: Number(document.getElementById('saasBranches').value || 50),
           counters: Number(document.getElementById('saasCounters').value || 20),
+          amountUsd: Number(document.getElementById('saasUsd').value || 0),
+          paymentMethod: document.getElementById('saasMethod').value,
           notes: document.getElementById('saasNotes').value.trim(),
         };
         dlgSaas.close();
-        await doSaasAction(payload, true);
+        await doSaasAction(payload, planChoice !== 'trial7');
       });
 
       document.getElementById('saasProdFilter').addEventListener('change', refreshAll);
-
+      document.getElementById('legStatusFilter').addEventListener('change', refreshAll);
       document.getElementById('formRelease').addEventListener('submit', async (ev) => {
         ev.preventDefault();
-        await apiFetch('/api/v2/admin/releases/publish', {
-          method: 'POST',
-          body: JSON.stringify({
-            product_code: document.getElementById('relProd').value,
-            version: document.getElementById('relVer').value.trim(),
-            download_url: document.getElementById('relUrl').value.trim(),
-            sha256: document.getElementById('relSha').value.trim(),
-            release_notes: document.getElementById('relNotes').value.trim(),
-            is_mandatory: document.getElementById('relMandatory').checked,
-          }),
-        });
-        dlgRelease.close();
-        await refreshAll();
+        try {
+          await apiFetch('/api/v2/admin/releases/publish', {
+            method: 'POST',
+            body: JSON.stringify({
+              product_code: document.getElementById('relProd').value,
+              version: document.getElementById('relVer').value.trim(),
+              download_url: document.getElementById('relUrl').value.trim(),
+              sha256: document.getElementById('relSha').value.trim(),
+              release_notes: document.getElementById('relNotes').value.trim(),
+              is_mandatory: document.getElementById('relMandatory').checked,
+            }),
+          });
+          dlgRelease.close();
+          await refreshAll();
+          showToast('App release published live.');
+        } catch (err) {
+          showToast(err.message || 'Release publish failed.', true);
+        }
       });
 
       document.getElementById('btnRefreshAll').addEventListener('click', refreshAll);
@@ -1364,6 +1905,13 @@
       } else {
         refreshAll().catch(() => dlgLogin.showModal());
       }
+
+      // Live tracking auto-refresh every 30s when Admin dashboard is active & visible
+      setInterval(() => {
+        if (document.visibilityState === 'visible' && adminToken && !dlgLogin.open && !dlgSaas.open && !dlgIssue.open) {
+          refreshAll().catch(() => {});
+        }
+      }, 30000);
     })();
   </script>
 </body>

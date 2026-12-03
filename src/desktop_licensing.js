@@ -82,6 +82,80 @@ export function generateFormattedLicenseKey(productCode = 'BADUB') {
   return `MBASH-${tag}-${seg()}-${seg()}-${seg()}-${seg()}`;
 }
 
+// Legacy / Hybrid MBA-<PROD>-<EXPHEX>-<LIMITS>-<HWID8>-<SIG> algorithms (D:\school ERP & Desktop Suite)
+const LEGACY_MASTER_SALT = 'MBA_SEC_2026_MASTER_SALT_9874';
+const LEGACY_REVOKE_SALT = 'MBA_SEC_2026_MASTER_SALT_9874_REVOKE';
+
+export function normalizeHwid8(rawHwid) {
+  return String(rawHwid || '').trim().replace(/[^A-Za-z0-9]/g, '').slice(-8).toUpperCase();
+}
+
+const PRODUCT_FILTER_GROUPS = {
+  SCH: new Set(['SCH', 'MAD', 'SCHOOL']),
+  MAD: new Set(['SCH', 'MAD', 'SCHOOL']),
+  SCHOOL: new Set(['SCH', 'MAD', 'SCHOOL']),
+  PHM: new Set(['PHM', 'PHARMIGO']),
+  PHARMIGO: new Set(['PHM', 'PHARMIGO']),
+  RES: new Set(['RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY']),
+  HOS: new Set(['RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY']),
+  HOT: new Set(['RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY']),
+  SHP: new Set(['SHP', 'SHOPIGO']),
+  SHOPIGO: new Set(['SHP', 'SHOPIGO']),
+};
+
+function matchesProductFilter(rowProduct, filterProduct) {
+  const f = String(filterProduct || 'ALL').trim().toUpperCase();
+  if (!f || f === 'ALL') return true;
+  const r = String(rowProduct || '').trim().toUpperCase();
+  if (r === f || r === 'ALL') return true;
+  const group = PRODUCT_FILTER_GROUPS[f];
+  return group ? group.has(r) : false;
+}
+
+function computeSaasDomainHash8(domain) {
+  const d = String(domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0].split(':')[0].trim() || 'pharmigo.mbasofthub.com';
+  let h1 = 0xdeadbeef ^ d.length;
+  let h2 = 0x41c6ce57 ^ d.length;
+  for (let i = 0; i < d.length; i += 1) {
+    const ch = d.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return ((h1 ^ h2) >>> 0).toString(16).toUpperCase().padStart(8, '0');
+}
+
+export function computeLegacyLicenseSignature(productCode, expHex, limitsHex, hwidHex) {
+  const raw = `${String(productCode).toUpperCase()}|${String(expHex).toUpperCase()}|${String(limitsHex).toUpperCase()}|${String(hwidHex).toUpperCase()}|${LEGACY_MASTER_SALT}`;
+  let h1 = 0xdeadbeef ^ raw.length;
+  let h2 = 0x41c6ce57 ^ raw.length;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const combined = 4294967296 * (2097151 & h2) + (h1 >>> 0);
+  return (combined % 0xffffff).toString(16).toUpperCase().padStart(6, '0');
+}
+
+export function computeLegacyRevokeSignature(productCode, hwidHex) {
+  const raw = `${String(productCode).toUpperCase()}|${String(hwidHex).toUpperCase()}|${LEGACY_REVOKE_SALT}`;
+  let h1 = 0xdeadbeef ^ raw.length;
+  let h2 = 0x41c6ce57 ^ raw.length;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const combined = 4294967296 * (2097151 & h2) + (h1 >>> 0);
+  return (combined % 0xffffff).toString(16).toUpperCase().padStart(6, '0');
+}
+
 export async function initDesktopLicensingSchema(query) {
   await query(`
     CREATE TABLE IF NOT EXISTS mba_desktop_machines (
@@ -98,6 +172,7 @@ export async function initDesktopLicensingSchema(query) {
       trial_expires_at timestamptz,
       trial_used bool NOT NULL DEFAULT false,
       license_key text,
+      license_activated_at timestamptz,
       customer_name text DEFAULT '',
       customer_contact text DEFAULT '',
       first_seen_at timestamptz DEFAULT now(),
@@ -106,6 +181,7 @@ export async function initDesktopLicensingSchema(query) {
       UNIQUE(product_code, hwid_hash)
     )
   `);
+  await query(`ALTER TABLE mba_desktop_machines ADD COLUMN IF NOT EXISTS license_activated_at timestamptz`).catch(() => {});
 
   await query(`
     CREATE TABLE IF NOT EXISTS mba_desktop_licenses (
@@ -170,6 +246,31 @@ export async function initDesktopLicensingSchema(query) {
       is_mandatory boolean NOT NULL DEFAULT false,
       published_at timestamptz DEFAULT now(),
       updated_at timestamptz DEFAULT now()
+    )
+  `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS mba_legacy_hwid_keys (
+      id serial PRIMARY KEY,
+      license_key text UNIQUE NOT NULL,
+      product_code text NOT NULL DEFAULT 'PHM',
+      hwid_short text NOT NULL,
+      raw_hwid text DEFAULT '',
+      customer_name text NOT NULL DEFAULT 'Valued Client',
+      customer_contact text DEFAULT '',
+      branches int NOT NULL DEFAULT 1,
+      counters int NOT NULL DEFAULT 2,
+      expires_at timestamptz,
+      expiry_label text DEFAULT '1 Year',
+      status text NOT NULL DEFAULT 'active',
+      revoke_key text DEFAULT '',
+      amount_usd numeric NOT NULL DEFAULT 0,
+      amount_pkr numeric NOT NULL DEFAULT 0,
+      payment_method text DEFAULT 'JazzCash',
+      notes text DEFAULT '',
+      created_at timestamptz DEFAULT now(),
+      updated_at timestamptz DEFAULT now(),
+      UNIQUE(product_code, hwid_short)
     )
   `);
 }
@@ -258,9 +359,14 @@ export function mountDesktopAndAdminRoutes(app, deps) {
     }
   }
 
-  function buildSignedCert({ product, hwid, status, plan, expiresAt, licenseKey = '', trialUsed = true }) {
+  function buildSignedCert({ product, hwid, status, plan, expiresAt, activatedAt = null, licenseKey = '', trialUsed = true }) {
     const nowSec = Math.floor(Date.now() / 1000);
-    const expSec = expiresAt ? Math.floor(new Date(expiresAt).getTime() / 1000) : Math.floor(new Date('2099-12-31T23:59:59Z').getTime() / 1000);
+    const expDateObj = expiresAt ? new Date(expiresAt) : new Date('2099-12-31T23:59:59Z');
+    const expSec = Math.floor(expDateObj.getTime() / 1000);
+    const isLifetime = !expiresAt || expDateObj.getUTCFullYear() >= 2090;
+    const actDateObj = activatedAt ? new Date(activatedAt) : new Date(nowSec * 1000);
+    const actSec = Number.isNaN(actDateObj.getTime()) ? nowSec : Math.floor(actDateObj.getTime() / 1000);
+    const remainingSec = isLifetime ? null : Math.max(0, expSec - nowSec);
     const refreshAfter = status === 'trial'
       ? Math.min(expSec, nowSec + 86400)
       : Math.min(expSec, nowSec + 7 * 86400);
@@ -275,6 +381,8 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       features: DESKTOP_FEATURES_ALL,
       trial_used: Boolean(trialUsed),
       license_id: licenseKey ? `${licenseKey.slice(0, 12)}***` : '',
+      activated_utc: actSec,
+      lifetime: isLifetime,
       issued_utc: nowSec,
       server_utc: nowSec,
       refresh_after_utc: refreshAfter,
@@ -284,6 +392,10 @@ export function mountDesktopAndAdminRoutes(app, deps) {
     return {
       payload,
       certificate: signLicenseCertificate(payload, privateKeyPem),
+      activated_at: new Date(actSec * 1000).toISOString(),
+      expires_at: expiresAt ? expDateObj.toISOString() : null,
+      remaining_seconds: remainingSec,
+      lifetime: isLifetime,
     };
   }
 
@@ -308,21 +420,23 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       );
       if (lRes.rows.length > 0) {
         const lic = lRes.rows[0];
+        const actAt = machine.license_activated_at || lic.created_at || machine.first_seen_at || machine.last_seen_at || null;
         const hwids = Array.isArray(lic.bound_hwids) ? lic.bound_hwids : [];
         if (lic.status === 'revoked' || lic.status === 'suspended') {
-          return { allowed: false, code: 'LICENSE_REVOKED', message: 'Your license key has been revoked or suspended.', machine, license: lic };
+          return { allowed: false, code: 'LICENSE_REVOKED', message: 'Your license key has been revoked or suspended.', activatedAt: actAt, expiresAt: lic.expires_at, plan: lic.plan_name || 'Pro', machine, license: lic };
         }
         if (lic.expires_at && new Date(lic.expires_at).getTime() <= Date.now()) {
-          return { allowed: false, code: 'LICENSE_EXPIRED', message: 'Your subscription has expired. Please renew on mbasofthub.com.', machine, license: lic };
+          return { allowed: false, code: 'LICENSE_EXPIRED', message: 'Your subscription has expired. Please renew on mbasofthub.com.', activatedAt: actAt, expiresAt: lic.expires_at, plan: lic.plan_name || 'Pro', machine, license: lic };
         }
         if (hwids.length > 0 && !hwids.includes(hwidHash)) {
-          return { allowed: false, code: 'HWID_UNBOUND', message: 'This machine was unbound from the license.', machine, license: lic };
+          return { allowed: false, code: 'HWID_UNBOUND', message: 'This machine was unbound from the license.', activatedAt: actAt, expiresAt: lic.expires_at, plan: lic.plan_name || 'Pro', machine, license: lic };
         }
         return {
           allowed: true,
           code: 'LICENSE_ACTIVE',
           status: 'active',
           plan: lic.plan_name || 'Pro',
+          activatedAt: actAt,
           expiresAt: lic.expires_at,
           licenseKey: lic.license_key,
           machine,
@@ -334,12 +448,14 @@ export function mountDesktopAndAdminRoutes(app, deps) {
     // Check strict 3-day server trial
     if (machine.trial_used && machine.trial_expires_at) {
       const expMs = new Date(machine.trial_expires_at).getTime();
+      const trialActAt = machine.trial_started_at || machine.first_seen_at || null;
       if (expMs > Date.now() && machine.status === 'trial') {
         return {
           allowed: true,
           code: 'TRIAL_ACTIVE',
           status: 'trial',
           plan: '3-Day Free Trial',
+          activatedAt: trialActAt,
           expiresAt: machine.trial_expires_at,
           machine,
           license: null,
@@ -353,6 +469,9 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         allowed: false,
         code: 'TRIAL_EXPIRED',
         message: 'Your 3-day free trial on this PC has ended. Enter a license key from mbasofthub.com to continue.',
+        activatedAt: trialActAt,
+        expiresAt: machine.trial_expires_at,
+        plan: '3-Day Free Trial',
         machine,
         license: null,
       };
@@ -425,9 +544,17 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         const ent = await evaluateMachineEntitlement(productCode, hwidHash);
         if (!ent.allowed) {
           await logActivity({ product: productCode, eventType: 'trial_blocked', hwid: hwidHash, pcName, req, details: { code: ent.code } });
-          return res.status(403).json({ ok: false, allowed: false, code: ent.code === 'TRIAL_EXPIRED' ? 'TRIAL_ALREADY_USED' : ent.code, message: ent.message });
+          return res.status(403).json({
+            ok: false,
+            allowed: false,
+            code: ent.code === 'TRIAL_EXPIRED' ? 'TRIAL_ALREADY_USED' : ent.code,
+            message: ent.message,
+            plan: ent.plan || '3-Day Free Trial',
+            activated_at: ent.activatedAt ? new Date(ent.activatedAt).toISOString() : null,
+            expires_at: ent.expiresAt ? new Date(ent.expiresAt).toISOString() : null,
+          });
         }
-        const cert = buildSignedCert({ product: productCode, hwid: hwidHash, status: ent.status, plan: ent.plan, expiresAt: ent.expiresAt, licenseKey: ent.licenseKey || '', trialUsed: true });
+        const cert = buildSignedCert({ product: productCode, hwid: hwidHash, status: ent.status, plan: ent.plan, expiresAt: ent.expiresAt, activatedAt: ent.activatedAt, licenseKey: ent.licenseKey || '', trialUsed: true });
         const pendingUpdate = await resolvePendingUpdate(productCode, appVer);
         return res.json({ ok: true, allowed: true, code: ent.code, ...cert, server_utc: cert.payload.server_utc, update: pendingUpdate });
       }
@@ -449,6 +576,7 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         hwid: hwidHash,
         status: 'trial',
         plan: '3-Day Free Trial',
+        activatedAt: trialStart.toISOString(),
         expiresAt: trialExpires.toISOString(),
         trialUsed: true,
       });
@@ -483,11 +611,44 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       }
 
       const lRes = await query(`SELECT * FROM mba_desktop_licenses WHERE license_key = $1 LIMIT 1`, [licenseKey]);
-      if (lRes.rows.length === 0) {
+      let lic = lRes.rows[0] || null;
+      let isLegacyBridge = false;
+
+      if (!lic) {
+        // Bridge D:\school Keygen (MBA-*) keys into unified desktop activation seamlessly
+        const legRes = await query(`SELECT * FROM mba_legacy_hwid_keys WHERE license_key = $1 LIMIT 1`, [licenseKey]).catch(() => ({ rows: [] }));
+        if (legRes.rows.length > 0) {
+          const leg = legRes.rows[0];
+          const hwid8 = normalizeHwid8(hwidHash);
+          if (leg.hwid_short && leg.hwid_short !== 'ANYPC' && leg.hwid_short !== hwid8) {
+            return res.status(403).json({
+              ok: false,
+              allowed: false,
+              code: 'HWID_MISMATCH',
+              message: `Key is hardware-bound to HWID8 ${leg.hwid_short}, not this PC (${hwid8}).`,
+            });
+          }
+          lic = {
+            id: leg.id,
+            license_key: leg.license_key,
+            product_code: leg.product_code,
+            customer_name: leg.customer_name,
+            customer_contact: leg.customer_contact,
+            plan_name: `${leg.expiry_label || 'Official'} (${leg.branches || 1}B/${leg.counters || 2}C)`,
+            max_pcs: leg.counters || 1,
+            bound_hwids: [hwidHash],
+            status: leg.status,
+            expires_at: leg.expires_at,
+            created_at: leg.created_at,
+          };
+          isLegacyBridge = true;
+        }
+      }
+
+      if (!lic) {
         return res.status(404).json({ ok: false, allowed: false, code: 'INVALID_KEY', message: 'License key not found.' });
       }
-      const lic = lRes.rows[0];
-      if (lic.product_code !== 'ALL' && lic.product_code !== productCode) {
+      if (!matchesProductFilter(lic.product_code, productCode)) {
         return res.status(403).json({ ok: false, allowed: false, code: 'PRODUCT_MISMATCH', message: `This key is for ${lic.product_code}, not ${productCode}.` });
       }
       if (lic.status !== 'active') {
@@ -497,28 +658,30 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         return res.status(403).json({ ok: false, allowed: false, code: 'LICENSE_EXPIRED', message: 'License key has expired.' });
       }
 
-      const hwids = Array.isArray(lic.bound_hwids) ? [...lic.bound_hwids] : [];
-      if (!hwids.includes(hwidHash)) {
-        if (hwids.length >= (lic.max_pcs || 1)) {
-          await logActivity({ product: productCode, eventType: 'license_hwid_mismatch', hwid: hwidHash, pcName, req, details: { license_key: licenseKey } });
-          return res.status(403).json({
-            ok: false,
-            allowed: false,
-            code: 'HWID_LIMIT_REACHED',
-            message: `License is already bound to ${hwids.length}/${lic.max_pcs || 1} PC(s). Contact MBA SoftHub to transfer device.`,
-          });
+      if (!isLegacyBridge) {
+        const hwids = Array.isArray(lic.bound_hwids) ? [...lic.bound_hwids] : [];
+        if (!hwids.includes(hwidHash)) {
+          if (hwids.length >= (lic.max_pcs || 1)) {
+            await logActivity({ product: productCode, eventType: 'license_hwid_mismatch', hwid: hwidHash, pcName, req, details: { license_key: licenseKey } });
+            return res.status(403).json({
+              ok: false,
+              allowed: false,
+              code: 'HWID_LIMIT_REACHED',
+              message: `License is already bound to ${hwids.length}/${lic.max_pcs || 1} PC(s). Contact MBA SoftHub to transfer device.`,
+            });
+          }
+          hwids.push(hwidHash);
+          await query(
+            `UPDATE mba_desktop_licenses SET bound_hwids = $1::jsonb, updated_at = now() WHERE id = $2`,
+            [JSON.stringify(hwids), lic.id]
+          );
         }
-        hwids.push(hwidHash);
-        await query(
-          `UPDATE mba_desktop_licenses SET bound_hwids = $1::jsonb, updated_at = now() WHERE id = $2`,
-          [JSON.stringify(hwids), lic.id]
-        );
       }
 
-      await query(
+      const mUpd = await query(
         `INSERT INTO mba_desktop_machines
-          (product_code, hwid_hash, pc_name, os_info, app_version, ip_address, country, status, trial_used, license_key, customer_name, customer_contact, last_seen_at, last_heartbeat_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', true, $8, $9, $10, now(), now())
+          (product_code, hwid_hash, pc_name, os_info, app_version, ip_address, country, status, trial_used, license_key, license_activated_at, customer_name, customer_contact, last_seen_at, last_heartbeat_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', true, $8, now(), $9, $10, now(), now())
          ON CONFLICT (product_code, hwid_hash) DO UPDATE SET
            pc_name = COALESCE(NULLIF($3, ''), mba_desktop_machines.pc_name),
            os_info = COALESCE(NULLIF($4, ''), mba_desktop_machines.os_info),
@@ -528,19 +691,26 @@ export function mountDesktopAndAdminRoutes(app, deps) {
            status = 'active',
            trial_used = true,
            license_key = $8,
+           license_activated_at = COALESCE(
+             CASE WHEN mba_desktop_machines.license_key = $8 THEN mba_desktop_machines.license_activated_at END,
+             now()
+           ),
            customer_name = COALESCE(NULLIF($9, ''), mba_desktop_machines.customer_name),
            customer_contact = COALESCE(NULLIF($10, ''), mba_desktop_machines.customer_contact),
            last_seen_at = now(),
-           last_heartbeat_at = now()`,
+           last_heartbeat_at = now()
+         RETURNING license_activated_at`,
         [productCode, hwidHash, pcName, osInfo, appVer, ip, country, licenseKey, lic.customer_name || '', lic.customer_contact || '']
       );
 
+      const actAt = mUpd?.rows?.[0]?.license_activated_at || lic.created_at || new Date().toISOString();
       await logActivity({ product: productCode, eventType: 'license_activated', hwid: hwidHash, pcName, req, details: { plan: lic.plan_name } });
       const cert = buildSignedCert({
         product: productCode,
         hwid: hwidHash,
         status: 'active',
         plan: lic.plan_name || 'Pro',
+        activatedAt: actAt,
         expiresAt: lic.expires_at,
         licenseKey,
         trialUsed: true,
@@ -587,6 +757,9 @@ export function mountDesktopAndAdminRoutes(app, deps) {
           allowed: false,
           code: ent.code,
           message: ent.message || 'License verification required.',
+          plan: ent.plan || null,
+          activated_at: ent.activatedAt ? new Date(ent.activatedAt).toISOString() : null,
+          expires_at: ent.expiresAt ? new Date(ent.expiresAt).toISOString() : null,
           server_utc: Math.floor(Date.now() / 1000),
         });
       }
@@ -596,6 +769,7 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         hwid: hwidHash,
         status: ent.status,
         plan: ent.plan,
+        activatedAt: ent.activatedAt,
         expiresAt: ent.expiresAt,
         licenseKey: ent.licenseKey || '',
         trialUsed: true,
@@ -629,36 +803,21 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       const days = Math.min(365, Math.max(1, parseInt(String(req.query.days || '30'), 10) || 30));
       const prodFilter = product === 'ALL' ? null : product;
 
-      const machRes = await query(
-        prodFilter
-          ? `SELECT * FROM mba_desktop_machines WHERE product_code = $1`
-          : `SELECT * FROM mba_desktop_machines`,
-        prodFilter ? [prodFilter] : []
-      );
-      const licRes = await query(
-        prodFilter
-          ? `SELECT * FROM mba_desktop_licenses WHERE product_code = $1 ORDER BY created_at DESC`
-          : `SELECT * FROM mba_desktop_licenses ORDER BY created_at DESC`,
-        prodFilter ? [prodFilter] : []
-      );
-      const saasRes = await query(
-        prodFilter && ['PHM', 'SCH', 'RES', 'SHP'].includes(prodFilter)
-          ? `SELECT * FROM saas_domains WHERE product_code = $1`
-          : (prodFilter ? `SELECT * FROM saas_domains WHERE false` : `SELECT * FROM saas_domains`),
-        prodFilter && ['PHM', 'SCH', 'RES', 'SHP'].includes(prodFilter) ? [prodFilter] : []
-      );
-      const payRes = await query(
-        prodFilter
-          ? `SELECT * FROM mba_payments WHERE product_code = $1 AND status = 'paid' ORDER BY paid_at DESC`
-          : `SELECT * FROM mba_payments WHERE status = 'paid' ORDER BY paid_at DESC`,
-        prodFilter ? [prodFilter] : []
-      );
-      const actRes = await query(
-        prodFilter
-          ? `SELECT * FROM mba_activity_logs WHERE product_code = $1 ORDER BY created_at DESC LIMIT 40`
-          : `SELECT * FROM mba_activity_logs ORDER BY created_at DESC LIMIT 40`,
-        prodFilter ? [prodFilter] : []
-      );
+      const [machAll, licAll, saasAll, legAll, payAll, actAll] = await Promise.all([
+        query(`SELECT * FROM mba_desktop_machines`),
+        query(`SELECT * FROM mba_desktop_licenses ORDER BY created_at DESC`),
+        query(`SELECT * FROM saas_domains ORDER BY updated_at DESC`).catch(() => ({ rows: [] })),
+        query(`SELECT * FROM mba_legacy_hwid_keys`).catch(() => ({ rows: [] })),
+        query(`SELECT * FROM mba_payments WHERE status = 'paid' ORDER BY paid_at DESC`),
+        query(`SELECT * FROM mba_activity_logs ORDER BY created_at DESC LIMIT 80`),
+      ]);
+
+      const machRes = { rows: machAll.rows.filter((r) => matchesProductFilter(r.product_code, product)) };
+      const licRes = { rows: licAll.rows.filter((r) => matchesProductFilter(r.product_code, product)) };
+      const saasRes = { rows: saasAll.rows.filter((r) => matchesProductFilter(r.product_code, product)) };
+      const legRes = { rows: legAll.rows.filter((r) => matchesProductFilter(r.product_code, product)) };
+      const payRes = { rows: payAll.rows.filter((r) => matchesProductFilter(r.product_code, product)) };
+      const actRes = { rows: actAll.rows.filter((r) => matchesProductFilter(r.product_code, product)).slice(0, 40) };
 
       const nowMs = Date.now();
       const fifteenMinAgo = nowMs - 15 * 60 * 1000;
@@ -682,9 +841,13 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       const trialsRunningSaas = saasRows.filter(
         (s) => s.status === 'trial' && s.expires_at && new Date(s.expires_at).getTime() > nowMs
       ).length;
-      const onlineNow = machines.filter(
+      const onlineDesktop = machines.filter(
         (m) => m.last_heartbeat_at && new Date(m.last_heartbeat_at).getTime() >= fifteenMinAgo
       ).length;
+      const onlineSaas = saasRows.filter(
+        (s) => s.last_seen_at && new Date(s.last_seen_at).getTime() >= fifteenMinAgo
+      ).length;
+      const onlineNow = onlineDesktop + onlineSaas;
 
       const becamePaid = machines.filter((m) => m.status === 'active' && m.license_key).length;
       const endedNotPaid = machines.filter(
@@ -718,17 +881,28 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         .filter((l) => l.status === 'active' && l.expires_at && new Date(l.expires_at).getTime() > nowMs && new Date(l.expires_at).getTime() <= sevenDaysMs)
         .slice(0, 15);
 
+      const pendingSaasRows = saasRows.filter(
+        (s) => s.status === 'unactivated' || (!s.status && !s.expires_at)
+      );
+      const activeLegacyKeys = (legRes.rows || []).filter((l) => l.status === 'active').length;
+
       return res.json({
         ok: true,
         kpis: {
-          active_licenses: activeDesktopLicenses + activeSaas,
+          active_licenses: activeDesktopLicenses + activeSaas + activeLegacyKeys,
           revenue_this_month_usd: Number(revMonthUsd.toFixed(2)),
           revenue_all_time_usd: Number(revAllUsd.toFixed(2)),
           trials_running: trialsRunningDesktop + trialsRunningSaas,
           total_pcs: machines.length,
           total_saas_portals: saasRows.length,
+          active_saas_portals: activeSaas,
+          pending_saas_approvals: pendingSaasRows.length,
+          legacy_keys_total: (legRes.rows || []).length,
           online_now: onlineNow,
+          online_desktop: onlineDesktop,
+          online_saas: onlineSaas,
         },
+        pending_saas_list: pendingSaasRows.slice(0, 12),
         trial_conversion: {
           became_paid: becamePaid,
           trial_ended_not_paid: endedNotPaid,
@@ -751,26 +925,18 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       const nowMs = Date.now();
       const cutoff = new Date(nowMs - days * 86400 * 1000).toISOString();
 
-      const payRes = await query(
-        prodFilter
-          ? `SELECT * FROM mba_payments WHERE product_code = $1 AND paid_at >= $2 ORDER BY paid_at DESC`
-          : `SELECT * FROM mba_payments WHERE paid_at >= $1 ORDER BY paid_at DESC`,
-        prodFilter ? [prodFilter, cutoff] : [cutoff]
-      );
-      const actCountRes = await query(
-        prodFilter
-          ? `SELECT event_type, COUNT(*)::int AS cnt FROM mba_activity_logs WHERE product_code = $1 GROUP BY event_type`
-          : `SELECT event_type, COUNT(*)::int AS cnt FROM mba_activity_logs GROUP BY event_type`,
-        prodFilter ? [prodFilter] : []
-      );
-      const machRes = await query(
-        prodFilter
-          ? `SELECT * FROM mba_desktop_machines WHERE product_code = $1`
-          : `SELECT * FROM mba_desktop_machines`,
-        prodFilter ? [prodFilter] : []
-      );
-
-      const evMap = Object.fromEntries(actCountRes.rows.map((r) => [r.event_type, r.cnt]));
+      const [payAll, actAll, machAll] = await Promise.all([
+        query(`SELECT * FROM mba_payments WHERE paid_at >= $1 ORDER BY paid_at DESC`, [cutoff]),
+        query(`SELECT event_type, product_code FROM mba_activity_logs`),
+        query(`SELECT * FROM mba_desktop_machines`),
+      ]);
+      const payRes = { rows: payAll.rows.filter((r) => matchesProductFilter(r.product_code, product)) };
+      const actFiltered = actAll.rows.filter((r) => matchesProductFilter(r.product_code, product));
+      const evMap = {};
+      for (const a of actFiltered) {
+        evMap[a.event_type] = (evMap[a.event_type] || 0) + 1;
+      }
+      const machRes = { rows: machAll.rows.filter((r) => matchesProductFilter(r.product_code, product)) };
       const machines = machRes.rows;
       const paidMachines = machines.filter((m) => m.status === 'active' && m.license_key).length;
       const endedTrials = machines.filter((m) => m.trial_used && m.trial_expires_at && new Date(m.trial_expires_at).getTime() <= nowMs).length;
@@ -813,30 +979,49 @@ export function mountDesktopAndAdminRoutes(app, deps) {
     try {
       const product = String(req.query.product || 'ALL').toUpperCase();
       const search = String(req.query.q || '').trim().toLowerCase();
-      const mRes = await query(
-        product === 'ALL'
-          ? `SELECT * FROM mba_desktop_machines ORDER BY last_seen_at DESC`
-          : `SELECT * FROM mba_desktop_machines WHERE product_code = $1 ORDER BY last_seen_at DESC`,
-        product === 'ALL' ? [] : [product]
-      );
-      const lRes = await query(
-        product === 'ALL'
-          ? `SELECT * FROM mba_desktop_licenses ORDER BY created_at DESC`
-          : `SELECT * FROM mba_desktop_licenses WHERE product_code = $1 ORDER BY created_at DESC`,
-        product === 'ALL' ? [] : [product]
-      );
-      const sRes = await query(`SELECT * FROM saas_domains ORDER BY updated_at DESC`).catch(() => ({ rows: [] }));
+      const [mRes, lRes, sRes] = await Promise.all([
+        query(`SELECT * FROM mba_desktop_machines ORDER BY last_seen_at DESC`),
+        query(`SELECT * FROM mba_desktop_licenses ORDER BY created_at DESC`),
+        query(`SELECT * FROM saas_domains ORDER BY updated_at DESC`).catch(() => ({ rows: [] })),
+      ]);
 
       const filterFn = (row) => {
         if (!search) return true;
         return JSON.stringify(row).toLowerCase().includes(search);
       };
 
+      const licByKey = new Map((lRes.rows || []).map((l) => [l.license_key, l]));
+      const fifteenMinAgo = Date.now() - 15 * 60 * 1000;
+      const enrichedMachines = (mRes.rows || [])
+        .filter((m) => matchesProductFilter(m.product_code, product))
+        .map((m) => {
+          const linkedLic = m.license_key ? licByKey.get(m.license_key) : null;
+          const hbMs = m.last_heartbeat_at ? new Date(m.last_heartbeat_at).getTime() : 0;
+          return {
+            ...m,
+            online: hbMs >= fifteenMinAgo,
+            activated_at: m.license_activated_at || (linkedLic ? linkedLic.created_at : null) || m.trial_started_at || m.first_seen_at || null,
+            effective_expires_at: linkedLic ? linkedLic.expires_at : (m.trial_expires_at || null),
+            plan_name: linkedLic ? linkedLic.plan_name : (m.trial_used ? '3-Day Free Trial' : ''),
+          };
+        });
+
+      const enrichedSaas = (sRes.rows || [])
+        .filter((s) => matchesProductFilter(s.product_code, product))
+        .map((s) => {
+          const seenMs = s.last_seen_at ? new Date(s.last_seen_at).getTime() : 0;
+          return {
+            ...s,
+            domainHash: computeSaasDomainHash8(s.domain),
+            online: seenMs >= fifteenMinAgo,
+          };
+        });
+
       res.json({
         ok: true,
-        machines: mRes.rows.filter(filterFn),
-        licenses: lRes.rows.filter(filterFn),
-        saas_domains: sRes.rows.filter(filterFn),
+        machines: enrichedMachines.filter(filterFn),
+        licenses: lRes.rows.filter((l) => matchesProductFilter(l.product_code, product) && filterFn(l)),
+        saas_domains: enrichedSaas.filter(filterFn),
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message });
@@ -877,10 +1062,10 @@ export function mountDesktopAndAdminRoutes(app, deps) {
 
       if (hwids.length > 0) {
         await query(
-          `INSERT INTO mba_desktop_machines (product_code, hwid_hash, status, trial_used, license_key, customer_name, customer_contact)
-           VALUES ($1, $2, 'active', true, $3, $4, $5)
+          `INSERT INTO mba_desktop_machines (product_code, hwid_hash, status, trial_used, license_key, license_activated_at, customer_name, customer_contact)
+           VALUES ($1, $2, 'active', true, $3, now(), $4, $5)
            ON CONFLICT (product_code, hwid_hash) DO UPDATE SET
-             status = 'active', license_key = $3, customer_name = COALESCE(NULLIF($4, ''), mba_desktop_machines.customer_name)`,
+             status = 'active', license_key = $3, license_activated_at = now(), customer_name = COALESCE(NULLIF($4, ''), mba_desktop_machines.customer_name)`,
           [prod, hwids[0], key, customer_name, customer_contact]
         );
       }
@@ -981,6 +1166,186 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       );
       await logActivity({ product: prod, eventType: 'release_published', req, details: { version: ver, mandatory: Boolean(is_mandatory) } });
       return res.json({ ok: true, release: r.rows[0] });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // 3. D:\SCHOOL ERP/POS HWID KEYGEN SUITE (/api/v2/admin/legacy-keys*)
+  // ------------------------------------------------------------------
+  function buildLegacyKeyPayload({ productCode, hwid8, durationMonths = 12, customDate = '', branches = 1, counters = 2 }) {
+    const prod = String(productCode || 'PHM').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'PHM';
+    let expHex = 'FFFF';
+    let expDate = new Date('2099-12-31T23:59:59Z');
+    let expLabel = 'Lifetime (تاحیات)';
+
+    if (String(durationMonths) === 'custom_date' && customDate) {
+      expDate = new Date(`${customDate}T23:59:59Z`);
+      if (Number.isNaN(expDate.getTime())) throw new Error('Invalid custom expiry date.');
+      expLabel = String(customDate).slice(0, 10);
+      const expEpoch = Math.floor(expDate.getTime() / (1000 * 86400));
+      expHex = (expEpoch & 0xffff).toString(16).toUpperCase().padStart(4, '0');
+    } else if (Number(durationMonths) !== 999) {
+      const m = Math.max(1, parseInt(String(durationMonths || 12), 10) || 12);
+      expDate = new Date();
+      expDate.setMonth(expDate.getMonth() + m);
+      expLabel = expDate.toISOString().slice(0, 10);
+      const expEpoch = Math.floor(expDate.getTime() / (1000 * 86400));
+      expHex = (expEpoch & 0xffff).toString(16).toUpperCase().padStart(4, '0');
+    }
+
+    const br = Math.min(250, Math.max(1, parseInt(String(branches || 1), 10) || 1));
+    const ct = Math.min(250, Math.max(1, parseInt(String(counters || 2), 10) || 2));
+    const limitsHex = (((br & 0xff) << 8) | (ct & 0xff)).toString(16).toUpperCase().padStart(4, '0');
+    const sig = computeLegacyLicenseSignature(prod, expHex, limitsHex, hwid8);
+    const licenseKey = `MBA-${prod}-${expHex}-${limitsHex}-${hwid8}-${sig}`;
+    return { prod, expHex, expDate, expLabel, br, ct, licenseKey };
+  }
+
+  app.get('/api/v2/admin/legacy-keys', requireAdmin, async (req, res) => {
+    try {
+      const product = String(req.query.product || 'ALL').toUpperCase();
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const r = await query(`SELECT * FROM mba_legacy_hwid_keys ORDER BY updated_at DESC, id DESC`);
+      const keys = r.rows.filter((row) => matchesProductFilter(row.product_code, product) && (!q || JSON.stringify(row).toLowerCase().includes(q)));
+      return res.json({ ok: true, keys });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/v2/admin/legacy-keys/issue', requireAdmin, async (req, res) => {
+    try {
+      const {
+        product_code = 'PHM',
+        hwid = '',
+        customer_name = 'Valued Client',
+        customer_contact = '',
+        duration_months = 12,
+        custom_date = '',
+        branches = 1,
+        counters = 2,
+        amount_usd = 0,
+        amount_pkr = 0,
+        payment_method = 'JazzCash',
+        notes = '',
+      } = req.body || {};
+
+      const hwid8 = String(hwid || '').trim().toUpperCase() === 'ANYPC' ? 'ANYPC' : normalizeHwid8(hwid);
+      if (hwid8 !== 'ANYPC' && hwid8.length < 6) {
+        return res.status(400).json({ ok: false, error: 'Valid Hardware ID required (at least 6 alphanumeric characters, or ANYPC).' });
+      }
+
+      const { prod, expDate, expLabel, br, ct, licenseKey } = buildLegacyKeyPayload({
+        productCode: product_code,
+        hwid8,
+        durationMonths: duration_months,
+        customDate: custom_date,
+        branches,
+        counters,
+      });
+
+      const ins = await query(
+        `INSERT INTO mba_legacy_hwid_keys
+          (license_key, product_code, hwid_short, raw_hwid, customer_name, customer_contact, branches, counters, expires_at, expiry_label, status, revoke_key, amount_usd, amount_pkr, payment_method, notes, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'active', '', $11, $12, $13, $14, now())
+         ON CONFLICT (product_code, hwid_short) DO UPDATE SET
+           license_key = $1,
+           raw_hwid = COALESCE(NULLIF($4, ''), mba_legacy_hwid_keys.raw_hwid),
+           customer_name = COALESCE(NULLIF($5, ''), mba_legacy_hwid_keys.customer_name),
+           customer_contact = COALESCE(NULLIF($6, ''), mba_legacy_hwid_keys.customer_contact),
+           branches = $7,
+           counters = $8,
+           expires_at = $9,
+           expiry_label = $10,
+           status = 'active',
+           revoke_key = '',
+           amount_usd = $11,
+           amount_pkr = $12,
+           payment_method = $13,
+           notes = COALESCE(NULLIF($14, ''), mba_legacy_hwid_keys.notes),
+           updated_at = now()
+         RETURNING *`,
+        [
+          licenseKey, prod, hwid8, String(hwid || '').trim(),
+          String(customer_name || 'Valued Client').trim(), String(customer_contact || '').trim(),
+          br, ct, expDate.toISOString(), expLabel,
+          Number(amount_usd) || 0, Number(amount_pkr) || 0, String(payment_method || 'JazzCash'), String(notes || ''),
+        ]
+      );
+
+      await query(
+        `INSERT INTO licenses (license_key, tier, status, machine_hwid, max_branches, max_devices, expires_at, activated_at)
+         VALUES ($1, $2, 'active', $3, $4, $5, $6, now())
+         ON CONFLICT (license_key) DO UPDATE SET status = 'active', machine_hwid = $3, expires_at = $6`,
+        [licenseKey, prod, hwid8, br, ct, expDate.toISOString()]
+      ).catch(() => {});
+
+      if (Number(amount_usd) > 0 || Number(amount_pkr) > 0) {
+        await query(
+          `INSERT INTO mba_payments (product_code, customer_name, customer_contact, license_key, hwid_hash, amount_usd, amount_pkr, payment_method, status, notes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'paid', $9)`,
+          [prod, String(customer_name || 'Valued Client').trim(), String(customer_contact || ''), licenseKey, hwid8, Number(amount_usd) || 0, Number(amount_pkr) || 0, String(payment_method || 'JazzCash'), String(notes || '')]
+        ).catch(() => {});
+      }
+
+      await logActivity({ product: prod, eventType: 'legacy_key_issued', hwid: hwid8, req, details: { license_key: licenseKey, expiry_label: expLabel } });
+      return res.json({ ok: true, key: ins.rows[0] });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/v2/admin/legacy-keys/action', requireAdmin, async (req, res) => {
+    try {
+      const { action, id, duration_months = 12 } = req.body || {};
+      const existing = await query(`SELECT * FROM mba_legacy_hwid_keys WHERE id = $1 LIMIT 1`, [Number(id)]);
+      if (!existing.rows.length) {
+        return res.status(404).json({ ok: false, error: 'Key record not found.' });
+      }
+      const row = existing.rows[0];
+
+      if (action === 'revoke') {
+        const revSig = computeLegacyRevokeSignature(row.product_code, row.hwid_short);
+        const revokeKey = `MBA-REVOKE-${row.product_code}-${row.hwid_short}-${revSig}`;
+        const upd = await query(
+          `UPDATE mba_legacy_hwid_keys SET status = 'revoked', revoke_key = $2, updated_at = now() WHERE id = $1 RETURNING *`,
+          [row.id, revokeKey]
+        );
+        await query(`UPDATE licenses SET status = 'revoked' WHERE license_key = $1 OR machine_hwid = $2`, [row.license_key, row.hwid_short]).catch(() => {});
+        await logActivity({ product: row.product_code, eventType: 'legacy_key_revoked', hwid: row.hwid_short, req, details: { revoke_key: revokeKey } });
+        return res.json({ ok: true, revoke_key: revokeKey, key: upd.rows[0] });
+      }
+
+      if (action === 'reactivate') {
+        const { expDate, expLabel, licenseKey } = buildLegacyKeyPayload({
+          productCode: row.product_code,
+          hwid8: row.hwid_short,
+          durationMonths: duration_months,
+          branches: row.branches || 1,
+          counters: row.counters || 2,
+        });
+        const upd = await query(
+          `UPDATE mba_legacy_hwid_keys SET license_key = $2, expires_at = $3, expiry_label = $4, status = 'active', revoke_key = '', updated_at = now() WHERE id = $1 RETURNING *`,
+          [row.id, licenseKey, expDate.toISOString(), expLabel]
+        );
+        await query(
+          `INSERT INTO licenses (license_key, tier, status, machine_hwid, max_branches, max_devices, expires_at, activated_at)
+           VALUES ($1, $2, 'active', $3, $4, $5, $6, now())
+           ON CONFLICT (license_key) DO UPDATE SET status = 'active', expires_at = $6`,
+          [licenseKey, row.product_code, row.hwid_short, row.branches || 1, row.counters || 2, expDate.toISOString()]
+        ).catch(() => {});
+        await logActivity({ product: row.product_code, eventType: 'legacy_key_reactivated', hwid: row.hwid_short, req, details: { license_key: licenseKey } });
+        return res.json({ ok: true, key: upd.rows[0] });
+      }
+
+      if (action === 'delete') {
+        await query(`DELETE FROM mba_legacy_hwid_keys WHERE id = $1`, [row.id]);
+        return res.json({ ok: true, deleted: true });
+      }
+
+      return res.status(400).json({ ok: false, error: 'Unsupported action.' });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err.message });
     }
