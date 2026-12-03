@@ -724,6 +724,14 @@ async function handleSaasStatusOrHeartbeat(req, res) {
       }
     }
 
+    const row = result.rows[0];
+    if (shouldLogHeartbeat) {
+      await query(
+        `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, country, details) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+        [row.product_code || productCode, eventName, domain, ipAddr, country, JSON.stringify({ status: row.status, clientName: row.client_name })]
+      ).catch(() => {});
+    }
+
     const userAgent = String(req.headers['user-agent'] || '').slice(0, 200);
     const canonProd = canonicalSaasProduct(row.product_code || productCode);
     const evalRes = evaluateSaasRow(row);
