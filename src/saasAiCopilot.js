@@ -188,9 +188,9 @@ function detectNewsIntent(prompt) {
 
   let domain = 'pakistan';
   if (/[\u0600-\u06FF]/.test(prompt || '') && /(خبریں|تازہ|دنیا)/.test(prompt || '')) domain = 'urdu';
-  else if (/(world|international|global|middle east|gaza|ukraine|usa|uk)/.test(low)) domain = 'world';
-  else if (/(business|market|stock|psx|dollar|gold|petrol|economy|bank|rupee)/.test(low)) domain = 'business';
-  else if (/(tech|ai|software|coding|chatgpt|gemini|openai)/.test(low)) domain = 'tech';
+  else if (/\b(?:world|international|global|middle east|gaza|ukraine|usa|uk)\b/.test(low)) domain = 'world';
+  else if (/\b(?:business|market|stock|psx|dollar|gold|petrol|economy|bank|rupee)\b/.test(low)) domain = 'business';
+  else if (/\b(?:tech|technology|software|coding|chatgpt|gemini|openai|ai)\b/.test(low)) domain = 'tech';
 
   // Only treat as keyword search when user asks a crisp rate/topic without broad headlines markers
   const isHeadlines = /(news|khabar|khabrain|headline|headlines|خبریں)/.test(low);
@@ -208,31 +208,86 @@ const STYLE_CUE_MAP = {
   urgent: 'firm, clear and urgent',
 };
 
-function normalizeLangMode(mode, prompt = '') {
+const ROMAN_URDU_HINT_RX = /(?:^|[\s,\-])(?:assalam|salam|aj|aaj|kesy|kese|kaise|kya|kia|hai|hain|hoon|hu|ho|horha|raha|rahi|karo|kar|kr|kardo|krdo|kro|khud|skty|skte|sakte|saktay|aap|ap|main|mai|acha|theek|batao|bata|sunao|khabar|khabrain|dekho|shukriya|madad|kitna|kitni|dakhla|fees|sabaq|chalan|challan|khol|kholo|koi|ye|yeh|wo|abi|abhi|tak|nai|nahi|han|haan|ji)(?:$|[\s,\-.!?])/i;
+
+function normalizeLangMode(mode, prompt = '', history = []) {
   const m = String(mode || '').trim().toLowerCase();
   if (m === 'en' || m === 'english') return 'en';
   if (m === 'roman' || m === 'roman_urdu' || m === 'hinglish') return 'roman_urdu';
   if (m === 'ur' || m === 'urdu' || m === 'ur_script') return 'urdu';
   const s = String(prompt || '').trim();
   if (/[\u0600-\u06FF]/.test(s)) return 'urdu';
-  if (/(?:^|[\s,\-])(?:assalam|salam|aj|aaj|kesy|kese|kaise|kya|kia|hai|hain|hoon|hu|karo|kar|aap|ap|main|mai|acha|theek|batao|bata|sunao|khabar|khabrain|dekho|shukriya|madad|kitna|kitni|dakhla|fees|sabaq|chalan|challan)(?:$|[\s,\-.!?])/i.test(s)) {
-    return 'roman_urdu';
+  if (ROMAN_URDU_HINT_RX.test(s)) return 'roman_urdu';
+  if (Array.isArray(history) && history.length > 0) {
+    const recentUser = [...history].reverse().filter((h) => h && h.role === 'user').slice(0, 3);
+    for (const h of recentUser) {
+      const hs = String(h.text || h.content || '');
+      if (/[\u0600-\u06FF]/.test(hs)) return 'urdu';
+      if (ROMAN_URDU_HINT_RX.test(hs)) return 'roman_urdu';
+    }
   }
   return 'auto';
 }
 
 function extractSpeechSection(rawText) {
-  const raw = String(rawText || '');
-  const m = raw.match(/<speech>([\s\S]*?)<\/speech>/i);
-  const cleanDisplay = raw.replace(/<speech>[\s\S]*?<\/speech>/gi, '').trim();
+  let working = String(rawText || '');
+
+  // 1. Extract & strip structured <action>{...}</action> (supports unclosed trailing tag too)
+  let action = null;
+  const actionMatch = working.match(/<action>([\s\S]*?)(?:<\/action>|$)/i);
+  if (actionMatch && actionMatch[1]) {
+    const jsonRaw = actionMatch[1].replace(/```(?:json)?|```/gi, '').trim();
+    const jsonSlice = jsonRaw.match(/\{[\s\S]*\}/);
+    if (jsonSlice) {
+      try {
+        const parsed = JSON.parse(jsonSlice[0]);
+        if (parsed && typeof parsed === 'object' && parsed.type) {
+          action = parsed;
+        }
+      } catch {
+        /* ignore malformed action json */
+      }
+    }
+  }
+  working = working.replace(/<action>[\s\S]*?(?:<\/action>|$)/gi, '').replace(/<\/?action>/gi, '').trim();
+
+  // 2. Extract & strip <speech>...</speech> (closed OR truncated/unclosed at end, or [speech]...)
+  const speechMatches = [...working.matchAll(/<speech>([\s\S]*?)(?:<\/speech>|$)/gi)];
+  let explicitSpeech = speechMatches.map((m) => m[1].trim()).filter(Boolean).join(' ').trim();
+  working = working
+    .replace(/<speech>[\s\S]*?(?:<\/speech>|$)/gi, '')
+    .replace(/\[speech\][\s\S]*?(?:\[\/speech\]|$)/gi, '')
+    .replace(/<\/?speech>/gi, '')
+    .trim();
+
+  // 3. Deduplicate trailing spoken/echoed paragraph if model repeated the summary outside <speech>
+  const paras = working.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  if (paras.length >= 2) {
+    const norm = (str) => str.toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, '');
+    const lastNorm = norm(paras[paras.length - 1]);
+    const speechNorm = explicitSpeech ? norm(explicitSpeech) : '';
+    const prevNorm = norm(paras[paras.length - 2]);
+    const isDuplicateSpeech = speechNorm && lastNorm && (lastNorm === speechNorm || speechNorm.includes(lastNorm) || lastNorm.includes(speechNorm));
+    const isDuplicatePara = lastNorm && prevNorm && lastNorm === prevNorm;
+    if (isDuplicateSpeech || isDuplicatePara) {
+      if (!explicitSpeech) explicitSpeech = paras[paras.length - 1];
+      paras.pop();
+      working = paras.join('\n\n').trim();
+    }
+  }
+
   return {
-    displayRaw: cleanDisplay || raw.trim(),
-    explicitSpeech: m ? m[1].trim() : '',
+    displayRaw: working || String(rawText || '').replace(/<\/?(?:speech|action)>/gi, '').trim(),
+    explicitSpeech,
+    action,
   };
 }
 
 function stripActingBracketsOnly(text) {
   return String(text || '')
+    .replace(/<action>[\s\S]*?(?:<\/action>|$)/gi, '')
+    .replace(/<speech>[\s\S]*?(?:<\/speech>|$)/gi, '')
+    .replace(/<\/?(?:speech|action)>/gi, '')
     .replace(/^\s*(?:\[[^\]]{1,60}\]\s*)+/g, '')
     .replace(/\[[^\]]{1,60}\]\s*/g, ' ')
     .replace(/<[a-z\- ]{2,20}>\s*/g, ' ')
@@ -368,6 +423,7 @@ function cleanForFlowingSpeech(text, { preserveSoundCues = false } = {}) {
     .replace(/([.,!?])\s*(?:[.,!?\-–—]+\s*)+/g, '$1 ')
     .replace(/\s+([.,!?])/g, '$1')
     .replace(/^\s*[.,!?;:\-–—]+\s*/g, '')
+    .replace(/[,;:\s]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -987,7 +1043,11 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
       const agentPersonaEarly = isMalePersona(body.agentPersona || row.preferences?.agentPersona || 'female')
         ? 'male'
         : 'female';
-      const languageModeEarly = normalizeLangMode(body.languageMode || body.preferredLanguage || row.preferences?.languageMode || 'auto', prompt);
+      const languageModeEarly = normalizeLangMode(
+        body.languageMode || body.preferredLanguage || row.preferences?.languageMode || 'auto',
+        prompt,
+        history
+      );
 
       // If no LLM API key is configured anywhere yet, return rich news directly or clean setup prompt
       if (candidates.length === 0) {
@@ -1053,7 +1113,11 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
         : 'female';
       const voiceEmotion = String(body.voiceEmotion || row.preferences?.voiceEmotion || row.preferences?.personaTone || 'warm').trim().toLowerCase();
       const voiceProfile = String(body.voiceProfile || row.preferences?.voiceProfile || '').trim();
-      const languageMode = normalizeLangMode(body.languageMode || body.preferredLanguage || row.preferences?.languageMode || 'auto', prompt);
+      const languageMode = normalizeLangMode(
+        body.languageMode || body.preferredLanguage || row.preferences?.languageMode || 'auto',
+        prompt,
+        history
+      );
 
       const languageRule =
         languageMode === 'en'
@@ -1074,20 +1138,58 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
           ? 'APEX (Confident, warm, caring Male Executive Assistant — English / Roman Urdu / Urdu)'
           : 'MIRA (Warm, empathetic, affectionate, natural Female Neural Assistant — English / Roman Urdu / Urdu)';
 
+      const pkNowStr = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Karachi',
+        weekday: 'long',
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      }).format(new Date());
+      const clientClockStr = liveContext?.clientTime
+        ? `${liveContext.clientDate || ''} ${liveContext.clientTime} (${liveContext.clientTimezone || 'Local'})`.trim()
+        : pkNowStr;
+
+      const actionSchemaGuide =
+        product === 'school'
+          ? `UI & DATABASE ACTIONS (emit <action>{JSON}</action> at the very end ONLY when executing right now):
+  - Navigate to any tab: {"type":"navigate","tab":"dashboard|students|teachers|classes|attendance|hifz|timetable|store|fees|accounts|salaries|exams|certificates|family_accounts|transport|communications|reports|settings"}
+  - Enroll student: {"type":"add_student","fullName":"...","fatherName":"...","className":"Class 1","rollNo":"...","phone":"...","email":"...","monthlyFee":2000}
+  - Update student fee: {"type":"update_student_fee","fullName":"...","monthlyFee":3000}
+  - Add store product: {"type":"add_store_product","name":"...","category":"Books|Uniform|Stationery|Canteen","price":350,"stock":50}`
+          : product === 'pharmigo'
+            ? `UI & DATABASE ACTIONS (emit <action>{JSON}</action> at the very end ONLY when executing right now):
+  - Navigate to tab: {"type":"navigate","tab":"dashboard|pos|inventory|expiry|suppliers|customers|reports|settings|narcotics"}
+  - Add medicine: {"type":"add_medicine","name":"...","price":30,"stock":100,"category":"Tablets|Syrups|Capsules|Injections|General"}`
+            : product === 'restaurant'
+              ? `UI & DATABASE ACTIONS (emit <action>{JSON}</action> at the very end ONLY when executing right now):
+  - Navigate to tab: {"type":"navigate","tab":"dashboard|pos|kds|tables|rooms|menu|inventory|expenses|staff|riders|reports|settings"}
+  - Add menu dish: {"type":"add_dish","name":"...","price":450,"category":"Fast Food|Desi|BBQ|Drinks|Desserts"}`
+              : `UI & NAVIGATION ACTIONS (emit <action>{JSON}</action> at the very end ONLY when executing right now):
+  - Navigate route: {"type":"navigate","route":"/|/pos|/products|/sales|/customers|/suppliers|/expenses|/reports|/settings"}`;
+
       const sysPrompt = `You are ${personaIdentity}, embedded inside ${portalRoleMap[product] || product}.
 Tenant Portal: ${tenantId} | Current User Role: ${userRole} | Tone Preference: ${voiceEmotion}
+CURRENT REAL DATE & TIME: Client Local: ${clientClockStr} | Pakistan (PKT): ${pkNowStr}
 ${stylePersonality}
 LIVE PORTAL TELEMETRY (use exact figures cleanly when asked about business/school/pharmacy/restaurant numbers):
 ${JSON.stringify(liveContext, null, 2).slice(0, 3200)}
 ${newsBlock}
 
+${actionSchemaGuide}
+
 INSTRUCTIONS & CAPABILITIES:
 1. ${languageRule}
 2. Prefix ONLY the very start with one emotional stage bracket from: [warm, delighted], [romantic, soft], [bright, excited], [soft and slow], [warm].
-3. For live news / gold-dollar rates / world affairs: rely strictly on the VERIFIED LIVE NEWS SOURCES above; summarize concisely without printing raw GMT timestamps unless specifically asked.
-4. For ERP data entry or edits: guide clearly with exact values or confirm before saving. Never claim writes succeeded unless confirmed.
-5. Keep replies concise and natural (2-5 crisp sentences unless user asks for a detailed report).
-6. IMPORTANT FOR VOICE QUALITY: At the end of your response, always include a concise <speech>...</speech> tag (2-3 natural spoken sentences matching the exact required language above) written purely for voice playback: NO bullet numbers ("1."), NO asterisks, NO URLs, NO GMT dates, NO emojis, NO double dots or extra commas — just smooth spoken sentences.`;
+3. For current time or date questions: answer immediately using CURRENT REAL DATE & TIME above.
+4. For live news / gold-dollar rates / world affairs: rely strictly on the VERIFIED LIVE NEWS SOURCES above; summarize concisely without printing raw GMT timestamps unless specifically asked.
+5. STRICT ANTI-HALLUCINATION & EXECUTION RULE:
+   - If the user asks to open a screen/dashboard/settings OR add/save/update a record and gave the key fields (or confirmed "yes"), emit the valid <action>{...}</action> JSON at the very end so the frontend actually runs it!
+   - NEVER claim "record has been added/saved" or "screen opened" unless you emit the matching <action>{...}</action> tag! If details are missing, ask concisely ONCE (at most 1 confirmation).
+6. Write your visible answer ONCE — do NOT repeat the full summary paragraph twice in the visible message.
+7. IMPORTANT FOR VOICE QUALITY: Put 2-3 smooth spoken sentences inside <speech>...</speech> right after your visible reply (and before any <action>...</action>). Keep <speech> purely for voice playback: NO bullet numbers ("1."), NO asterisks, NO URLs, NO GMT dates, NO emojis, NO double dots or extra commas.`;
 
       let llmOut = null;
       const errList = [];
@@ -1139,7 +1241,7 @@ INSTRUCTIONS & CAPABILITIES:
         throw new Error(errList[0] || 'All configured AI providers failed to respond');
       }
 
-      const { displayRaw, explicitSpeech } = extractSpeechSection(llmOut.text);
+      const { displayRaw, explicitSpeech, action } = extractSpeechSection(llmOut.text);
       const moodInfo = inferMoodAndTone(displayRaw, voiceEmotion);
       const cleanReply = stripActingBracketsOnly(displayRaw) || displayRaw;
       const cleanSpoken = cleanForFlowingSpeech(explicitSpeech || cleanReply, { preserveSoundCues: true }) || stripStageTags(cleanReply);
@@ -1154,6 +1256,7 @@ INSTRUCTIONS & CAPABILITIES:
         emotionHint: moodInfo.emotionHint,
         languageMode,
         newsItems,
+        action: action || null,
         needsKey: false,
         speechText: cleanSpoken,
         reply: cleanReply,
