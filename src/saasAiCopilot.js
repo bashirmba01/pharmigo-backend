@@ -539,6 +539,9 @@ async function callCloudLLM({ provider, apiKey, model, systemPrompt, history, us
   }
 
   // OpenAI-compatible: groq, openai, openrouter
+  if (prov === 'openai' && key.startsWith('sk-or-')) {
+    throw new Error('OpenRouter key (sk-or-...) cannot be used as OpenAI key');
+  }
   const endpointMap = {
     groq: 'https://api.groq.com/openai/v1/chat/completions',
     openai: 'https://api.openai.com/v1/chat/completions',
@@ -553,26 +556,38 @@ async function callCloudLLM({ provider, apiKey, model, systemPrompt, history, us
     headers['HTTP-Referer'] = 'https://mbasofthub.com';
     headers['X-Title'] = 'MBA SoftHub AI Assistant';
   }
-  const resp = await fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      model: chosenModel,
-      temperature: 0.45,
-      max_tokens: 900,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        ...trimmedHistory,
-        { role: 'user', content: userPrompt },
-      ],
-    }),
-  });
-  if (!resp.ok) throw new Error(`${prov.toUpperCase()} HTTP ${resp.status}: ${(await resp.text()).slice(0, 220)}`);
-  const data = await resp.json();
-  const msgObj = data?.choices?.[0]?.message || {};
-  const text = String(msgObj.content || '').trim();
-  if (!text) throw new Error(`Empty response from ${prov}`);
-  return { text, modelUsed: chosenModel, providerUsed: prov };
+  const modelsToTry =
+    prov === 'groq'
+      ? [...new Set([chosenModel, 'llama-3.3-70b-versatile', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant'])]
+      : [chosenModel];
+
+  let lastProvErr = `${prov.toUpperCase()} request failed`;
+  for (const mdl of modelsToTry) {
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: mdl,
+        temperature: 0.45,
+        max_tokens: 900,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          ...trimmedHistory,
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+    });
+    if (resp.ok) {
+      const data = await resp.json();
+      const msgObj = data?.choices?.[0]?.message || {};
+      const text = String(msgObj.content || '').trim();
+      if (text) return { text, modelUsed: mdl, providerUsed: prov };
+      lastProvErr = `Empty response from ${prov} (${mdl})`;
+      continue;
+    }
+    lastProvErr = `${prov.toUpperCase()} HTTP ${resp.status}: ${(await resp.text()).slice(0, 180)}`;
+  }
+  throw new Error(lastProvErr);
 }
 
 export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
@@ -934,7 +949,7 @@ INSTRUCTIONS & CAPABILITIES:
 5. Keep replies concise and natural (2-5 crisp sentences unless user asks for a detailed report).`;
 
       let llmOut = null;
-      let lastErrMsg = '';
+      const errList = [];
       for (const cand of candidates) {
         try {
           llmOut = await callCloudLLM({
@@ -947,11 +962,26 @@ INSTRUCTIONS & CAPABILITIES:
           });
           if (llmOut && llmOut.text) break;
         } catch (errCand) {
-          lastErrMsg = errCand?.message || String(errCand);
+          errList.push(`${cand.provider}: ${errCand?.message || String(errCand)}`);
         }
       }
       if (!llmOut || !llmOut.text) {
-        throw new Error(lastErrMsg || 'All configured AI providers failed to respond');
+        if (newsItems.length > 0) {
+          const listTxt = newsItems
+            .map((n, i) => `${i + 1}. **${n.title}** _(${n.source}${n.pubDate ? ` • ${n.pubDate.slice(0, 16)}` : ''})_`)
+            .join('\n');
+          return res.json({
+            ok: true,
+            mode: 'news_direct',
+            persona: agentPersona,
+            mood: 'curious',
+            emotionHint: 'warm',
+            newsItems,
+            speechText: `[warm] Aaj ki taza headlines: ${newsItems.slice(0, 3).map((n) => n.title).join('. ')}`,
+            reply: `📰 **Live ${(newsIntent?.domain || 'pakistan').toUpperCase()} Headlines:**\n\n${listTxt}`,
+          });
+        }
+        throw new Error(errList[0] || 'All configured AI providers failed to respond');
       }
 
       const moodInfo = inferMoodAndTone(llmOut.text);
