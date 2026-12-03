@@ -172,6 +172,11 @@ export async function fetchLiveNews({ domain = 'pakistan', queryText = '', regio
     unique.push(it);
     if (unique.length >= lim) break;
   }
+
+  // Fallback to domain headlines RSS if narrow topic search returned empty
+  if (unique.length === 0 && cleanQ) {
+    return await fetchLiveNews({ domain: cleanDomain, queryText: '', region, limit: lim, integrations });
+  }
   return unique;
 }
 
@@ -187,7 +192,9 @@ function detectNewsIntent(prompt) {
   else if (/(business|market|stock|psx|dollar|gold|petrol|economy|bank|rupee)/.test(low)) domain = 'business';
   else if (/(tech|ai|software|coding|chatgpt|gemini|openai)/.test(low)) domain = 'tech';
 
-  const isTopicSearch = /(gold|dollar|petrol|weather|mausam|cricket|rate|price|research|what is|who is|why|kya rate|batao)/.test(low);
+  // Only treat as keyword search when user asks a crisp rate/topic without broad headlines markers
+  const isHeadlines = /(news|khabar|khabrain|headline|headlines|خبریں)/.test(low);
+  const isTopicSearch = !isHeadlines && /(gold rate|dollar rate|petrol price|weather|mausam|cricket match|psx today|share price)/.test(low);
   return { domain, queryText: isTopicSearch ? prompt : '' };
 }
 
@@ -563,7 +570,7 @@ async function callCloudLLM({ provider, apiKey, model, systemPrompt, history, us
   if (!resp.ok) throw new Error(`${prov.toUpperCase()} HTTP ${resp.status}: ${(await resp.text()).slice(0, 220)}`);
   const data = await resp.json();
   const msgObj = data?.choices?.[0]?.message || {};
-  const text = String(msgObj.content || msgObj.reasoning || '').trim();
+  const text = String(msgObj.content || '').trim();
   if (!text) throw new Error(`Empty response from ${prov}`);
   return { text, modelUsed: chosenModel, providerUsed: prov };
 }
