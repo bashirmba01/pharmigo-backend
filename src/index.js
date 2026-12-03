@@ -766,6 +766,48 @@ app.post('/api/saas/activate-key', async (req, res) => {
   }
 });
 
+// 3b. Verify Portal Ownership for Admin Password / User ID Recovery
+app.post('/api/saas/verify-recovery', async (req, res) => {
+  try {
+    const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
+    const rawKey = String(req.body?.licenseKey || req.body?.key || '').trim().toUpperCase();
+    const expectedProduct = String(req.body?.productCode || req.query?.product || '').toUpperCase();
+    const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
+    const country = String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || 'PK').trim().toUpperCase().slice(0, 8);
+
+    const existing = await query(`SELECT * FROM saas_domains WHERE domain = $1 LIMIT 1`, [domain]).catch(() => ({ rows: [] }));
+    const row = existing.rows[0] || null;
+    if (row && row.status === 'revoked') {
+      return res.status(403).json({ ok: false, verified: false, message: 'This portal domain is revoked. Contact support@mbasofthub.com.' });
+    }
+
+    if (!rawKey) {
+      return res.status(400).json({ ok: false, verified: false, message: 'Cloud License Key is required for verification.' });
+    }
+
+    let verified = false;
+    if (row && row.license_key && String(row.license_key).trim().toUpperCase() === rawKey && !evaluateSaasRow(row).isLocked) {
+      verified = true;
+    } else {
+      const check = verifySaasLicenseKeyServer(rawKey, domain, expectedProduct);
+      if (check.valid) verified = true;
+    }
+
+    if (!verified) {
+      return res.status(403).json({ ok: false, verified: false, message: 'Invalid or mismatched Cloud License Key for this domain.' });
+    }
+
+    await query(
+      `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, country, details) VALUES ($1, 'saas_recovery_verified', $2, $3, $4, $5::jsonb)`,
+      [row?.product_code || expectedProduct || 'PHM', domain, ipAddr, country, JSON.stringify({ method: 'cloud_key' })]
+    ).catch(() => {});
+
+    return res.json({ ok: true, verified: true, domain });
+  } catch (err) {
+    return res.status(500).json({ ok: false, verified: false, error: err.message });
+  }
+});
+
 // 4. Master Keygen Admin: List ALL Cloud SaaS Domains
 app.get('/api/saas/domains', async (req, res) => {
   if (!isMasterAuthorized(req)) {
