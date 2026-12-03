@@ -562,7 +562,8 @@ async function callCloudLLM({ provider, apiKey, model, systemPrompt, history, us
   });
   if (!resp.ok) throw new Error(`${prov.toUpperCase()} HTTP ${resp.status}: ${(await resp.text()).slice(0, 220)}`);
   const data = await resp.json();
-  const text = data?.choices?.[0]?.message?.content?.trim() || '';
+  const msgObj = data?.choices?.[0]?.message || {};
+  const text = String(msgObj.content || msgObj.reasoning || '').trim();
   if (!text) throw new Error(`Empty response from ${prov}`);
   return { text, modelUsed: chosenModel, providerUsed: prov };
 }
@@ -831,20 +832,25 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
 
       const row = await readTenantSettings(tenantId, product);
       const prov = String(body.provider || row.provider || 'gemini').trim().toLowerCase();
-      const envFallback =
-        prov === 'gemini'
-          ? process.env.GEMINI_API_KEY
-          : prov === 'groq'
-            ? process.env.GROQ_API_KEY
-            : prov === 'openai'
-              ? process.env.OPENAI_API_KEY
-              : '';
-      const activeKey =
-        (!isMaskedOrEmpty(body.apiKey) ? String(body.apiKey).trim() : '') ||
-        row.api_keys?.[prov] ||
-        envFallback ||
-        '';
-      const activeModel = row.api_keys?.[`${prov}_model`] || row.model || DEFAULT_MODELS[prov];
+      const envKeys = {
+        gemini: process.env.GEMINI_API_KEY || '',
+        groq: process.env.GROQ_API_KEY || '',
+        openai: process.env.OPENAI_API_KEY || '',
+        openrouter: process.env.OPENROUTER_API_KEY || '',
+        anthropic: process.env.ANTHROPIC_API_KEY || '',
+      };
+      const candidateOrder = [...new Set([prov, 'gemini', 'groq', 'openai', 'openrouter', 'anthropic'])];
+      const candidates = [];
+      for (const p of candidateOrder) {
+        const k =
+          p === prov && !isMaskedOrEmpty(body.apiKey)
+            ? String(body.apiKey).trim()
+            : row.api_keys?.[p] || envKeys[p] || '';
+        if (k) {
+          const mdl = row.api_keys?.[`${p}_model`] || (p === prov ? row.model : '') || DEFAULT_MODELS[p];
+          candidates.push({ provider: p, apiKey: k, model: mdl });
+        }
+      }
 
       // Automatic live news / web research enrichment when prompt asks for news or current rates
       const newsIntent = detectNewsIntent(prompt);
@@ -860,7 +866,7 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
       }
 
       // If no LLM API key is configured anywhere yet, return rich news directly or clean setup prompt
-      if (!activeKey) {
+      if (candidates.length === 0) {
         if (newsItems.length > 0) {
           const listTxt = newsItems
             .map((n, i) => `${i + 1}. **${n.title}** _(${n.source}${n.pubDate ? ` • ${n.pubDate.slice(0, 16)}` : ''})_`)
@@ -920,14 +926,26 @@ INSTRUCTIONS & CAPABILITIES:
 4. For ERP data entry or edits: guide clearly with exact values or confirm before saving. Never claim writes succeeded unless confirmed.
 5. Keep replies concise and natural (2-5 crisp sentences unless user asks for a detailed report).`;
 
-      const llmOut = await callCloudLLM({
-        provider: prov,
-        apiKey: activeKey,
-        model: activeModel,
-        systemPrompt: sysPrompt,
-        history,
-        userPrompt: prompt,
-      });
+      let llmOut = null;
+      let lastErrMsg = '';
+      for (const cand of candidates) {
+        try {
+          llmOut = await callCloudLLM({
+            provider: cand.provider,
+            apiKey: cand.apiKey,
+            model: cand.model,
+            systemPrompt: sysPrompt,
+            history,
+            userPrompt: prompt,
+          });
+          if (llmOut && llmOut.text) break;
+        } catch (errCand) {
+          lastErrMsg = errCand?.message || String(errCand);
+        }
+      }
+      if (!llmOut || !llmOut.text) {
+        throw new Error(lastErrMsg || 'All configured AI providers failed to respond');
+      }
 
       const moodInfo = inferMoodAndTone(llmOut.text);
       const cleanReply = stripActingBracketsOnly(llmOut.text) || llmOut.text;
