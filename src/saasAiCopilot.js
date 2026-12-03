@@ -10,7 +10,7 @@
 const MEM_SETTINGS_FALLBACK = new Map();
 
 const DEFAULT_MODELS = {
-  gemini: 'gemini-2.5-flash',
+  gemini: 'gemini-3.5-flash-lite',
   groq: 'llama-3.3-70b-versatile',
   openai: 'gpt-4o-mini',
   openrouter: 'openrouter/free',
@@ -615,7 +615,7 @@ async function callCloudLLM({ provider, apiKey, model, systemPrompt, history, us
     : [];
 
   if (prov === 'gemini') {
-    const modelsToTry = [...new Set([chosenModel, 'gemini-2.5-flash', 'gemini-3.8-flash', 'gemini-2.5-flash-lite'])].filter(
+    const modelsToTry = [...new Set([chosenModel, 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'])].filter(
       (m) => m && !/^gemini-2\.0/i.test(m)
     );
     const errors = [];
@@ -1137,7 +1137,7 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
         product === 'school'
           ? `UI & DATABASE ACTIONS (emit <action>{JSON}</action> at the very end when executing — ONLY fullName/name & core field are required; NEVER ask for optional rollNo, phone, email!):
   - Navigate to any tab: {"type":"navigate","tab":"dashboard|students|teachers|classes|attendance|hifz|timetable|store|fees|accounts|salaries|exams|certificates|family_accounts|transport|communications|reports|settings"}
-  - Enroll student: {"type":"add_student","fullName":"...","fatherName":"Guardian","className":"Class 1","monthlyFee":2000}
+  - Enroll student: {"type":"add_student","fullName":"...","fatherName":"Guardian","className":"Class 1","monthlyFee":2000} (if fatherName unknown, use "Guardian", NEVER "?")
   - Update student monthly fee: {"type":"update_student_fee","fullName":"...","monthlyFee":3000}
   - Collect / receive fee payment: {"type":"collect_fee","fullName":"...","amount":2500,"month":"Current Month"}
   - Mark class or student attendance: {"type":"mark_attendance","className":"Class 1","status":"Present|Absent|Leave","studentName":""}
