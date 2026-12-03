@@ -285,9 +285,10 @@ function extractSpeechSection(rawText) {
 
 function stripActingBracketsOnly(text) {
   return String(text || '')
+    .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '')
     .replace(/<action>[\s\S]*?(?:<\/action>|$)/gi, '')
     .replace(/<speech>[\s\S]*?(?:<\/speech>|$)/gi, '')
-    .replace(/<\/?(?:speech|action)>/gi, '')
+    .replace(/<\/?(?:speech|speak|action|think)\b[^>]*>/gi, '')
     .replace(/^\s*(?:\[[^\]]{1,60}\]\s*)+/g, '')
     .replace(/\[[^\]]{1,60}\]\s*/g, ' ')
     .replace(/<[a-z\- ]{2,20}>\s*/g, ' ')
@@ -379,8 +380,12 @@ function resolveGeminiVoiceName(persona = 'female', voiceProfile = '', emotionHi
   return emotionHint === 'romantic' || emotionHint === 'soft' ? 'Leda' : 'Aoede';
 }
 
-function cleanForFlowingSpeech(text, { preserveSoundCues = false } = {}) {
+function cleanForFlowingSpeech(text, { preserveSoundCues = false, maxLen = 850 } = {}) {
   let t = String(text || '');
+  t = t
+    .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, ' ')
+    .replace(/<action>[\s\S]*?(?:<\/action>|$)/gi, ' ')
+    .replace(/<\/?(?:speech|speak|action|think)\b[^>]*>/gi, ' ');
   if (preserveSoundCues) {
     t = t.replace(/\[([^\]]{1,40})\]/g, (_, inner) => {
       const low = inner.toLowerCase().trim();
@@ -427,118 +432,105 @@ function cleanForFlowingSpeech(text, { preserveSoundCues = false } = {}) {
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (t.length > 440) {
-    const sub = t.slice(0, 440);
+  if (t.length > maxLen) {
+    const sub = t.slice(0, maxLen);
     const cut = Math.max(sub.lastIndexOf('. '), sub.lastIndexOf('? '), sub.lastIndexOf('! '));
-    t = cut > 140 ? sub.slice(0, cut + 1).trim() : sub.replace(/\s+\S*$/, '').trim();
+    t = cut > 120 ? sub.slice(0, cut + 1).trim() : sub.replace(/\s+\S*$/, '').trim();
   }
   return t;
 }
 
+let geminiTtsCooldownUntil = 0;
+
 async function synthesizeGeminiAudio({ text, apiKey, persona = 'female', voiceProfile = '', emotionHint = 'warm', styleCue = STYLE_CUE_MAP.warm }) {
   const key = String(apiKey || '').trim();
-  if (!key) return null;
+  if (!key || Date.now() < geminiTtsCooldownUntil) return null;
   const voiceName = resolveGeminiVoiceName(persona, voiceProfile, emotionHint);
-  const spoken = cleanForFlowingSpeech(text, { preserveSoundCues: true });
-  if (!spoken) return null;
+  const rawSpoken = cleanForFlowingSpeech(text, { preserveSoundCues: true, maxLen: 850 });
+  if (!rawSpoken || rawSpoken.length > 260) return null; // Longer scripts route straight to ultra-fast Edge Neural TTS without timing out
 
-  // 1. MBA-Jinn Expressive Gemini 3.8 TTS (:generateContent with speechMetadata.style, ~1.7s latency)
-  for (const mdl of ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts']) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 7500);
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${mdl}:generateContent`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        signal: ctrl.signal,
-        headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{
-            role: 'user',
-            parts: [{
-              text: spoken,
-              speechMetadata: { style: styleCue || STYLE_CUE_MAP.warm },
-            }],
-          }],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: { prebuiltVoiceConfig: { voiceName } },
-            },
-          },
-        }),
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        const parts = data?.candidates?.[0]?.content?.parts || [];
-        for (const p of parts) {
-          const b64 = p?.inlineData?.data;
-          if (b64 && b64.length > 100) {
-            const raw = Buffer.from(b64, 'base64');
-            const isWav = raw.length > 12 && raw.toString('ascii', 0, 4) === 'RIFF';
-            const wavBuf = isWav ? raw : pcm16ToWavBuffer(raw, 24000, 1);
-            return { ok: true, provider: mdl, voice: voiceName, style: styleCue, format: 'audio/wav', audio: wavBuf.toString('base64') };
-          }
-        }
-      }
-    } catch {
-      /* try fallback model */
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  // 2. Gemini 2.5 Preview TTS via generateContent (PCM16 -> WAV)
+  // Single fast Gemini 3.8 Expressive TTS attempt (~1.7–4s latency); never stack 21s of retries
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4500);
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 6500);
-    const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(key)}`,
-      {
-        method: 'POST',
-        signal: ctrl.signal,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: `Speak naturally in a ${styleCue} voice: ${cleanForFlowingSpeech(text)}` }] }],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: { prebuiltVoiceConfig: { voiceName: isMalePersona(persona) ? 'Charon' : 'Kore' } },
-            },
+    const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent';
+    const resp = await fetch(url, {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{
+          role: 'user',
+          parts: [{
+            text: rawSpoken,
+            speechMetadata: { style: styleCue || STYLE_CUE_MAP.warm },
+          }],
+        }],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: { prebuiltVoiceConfig: { voiceName } },
           },
-        }),
-      }
-    );
-    clearTimeout(timer);
+        },
+      }),
+    });
+    if (resp.status === 429 || resp.status === 403 || resp.status === 404) {
+      geminiTtsCooldownUntil = Date.now() + 60000;
+      return null;
+    }
     if (resp.ok) {
       const data = await resp.json();
       const parts = data?.candidates?.[0]?.content?.parts || [];
       for (const p of parts) {
         const b64 = p?.inlineData?.data;
-        if (b64) {
+        if (b64 && b64.length > 100) {
           const raw = Buffer.from(b64, 'base64');
           const isWav = raw.length > 12 && raw.toString('ascii', 0, 4) === 'RIFF';
           const wavBuf = isWav ? raw : pcm16ToWavBuffer(raw, 24000, 1);
-          return {
-            ok: true,
-            provider: 'gemini-2.5-flash-preview-tts',
-            voice: isMalePersona(persona) ? 'Charon' : 'Kore',
-            format: 'audio/wav',
-            audio: wavBuf.toString('base64'),
-          };
+          return { ok: true, provider: 'gemini-3.8-flash-lite-tts', voice: voiceName, style: styleCue, format: 'audio/wav', audio: wavBuf.toString('base64') };
         }
       }
     }
   } catch {
-    /* fall through to Edge Neural */
+    geminiTtsCooldownUntil = Date.now() + 30000;
+  } finally {
+    clearTimeout(timer);
   }
   return null;
 }
 
+async function runEdgeVoiceWithTimeout(vc, clean, opts, timeoutMs = 4500) {
+  const { MsEdgeTTS, OUTPUT_FORMAT } = await import('msedge-tts');
+  const tts = new MsEdgeTTS();
+  let timer = null;
+  try {
+    const work = (async () => {
+      await tts.setMetadata(vc, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+      const { audioStream } = tts.toStream(clean, opts);
+      const chunks = [];
+      for await (const ch of audioStream) chunks.push(ch);
+      const buf = Buffer.concat(chunks);
+      if (buf.length > 200) {
+        return { ok: true, provider: 'edge-neural', voice: vc, format: 'audio/mp3', audio: buf.toString('base64') };
+      }
+      return null;
+    })();
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(null), timeoutMs);
+    });
+    return await Promise.race([work, timeout]);
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+    try { if (typeof tts.close === 'function') tts.close(); } catch {}
+  }
+}
+
 async function synthesizeEdgeNeuralAudio({ text, persona = 'female', emotionHint = 'warm' }) {
-  const { MsEdgeTTS, OUTPUT_FORMAT, ProsodyOptions } = await import('msedge-tts');
+  const { ProsodyOptions } = await import('msedge-tts');
   const script = detectSpeechScript(text);
-  const clean = cleanForFlowingSpeech(text, { preserveSoundCues: false });
+  const clean = cleanForFlowingSpeech(text, { preserveSoundCues: false, maxLen: 850 });
   if (!clean) return null;
 
   const isMale = isMalePersona(persona);
@@ -549,11 +541,11 @@ async function synthesizeEdgeNeuralAudio({ text, persona = 'female', emotionHint
         : ['ur-PK-UzmaNeural', 'ur-IN-GulNeural']
       : script === 'roman_urdu'
         ? isMale
-          ? ['en-US-AndrewMultilingualNeural', 'hi-IN-MadhurNeural']
-          : ['en-US-AvaMultilingualNeural', 'hi-IN-SwaraNeural', 'en-US-JennyNeural']
+          ? ['en-IN-PrabhatNeural', 'hi-IN-MadhurNeural', 'en-US-GuyNeural', 'en-US-AndrewMultilingualNeural']
+          : ['en-IN-NeerjaNeural', 'hi-IN-SwaraNeural', 'en-US-JennyNeural', 'en-US-AvaMultilingualNeural']
         : isMale
-          ? ['en-US-AndrewMultilingualNeural', 'en-US-GuyNeural']
-          : ['en-US-AvaMultilingualNeural', 'en-US-JennyNeural'];
+          ? ['en-US-GuyNeural', 'en-US-AndrewMultilingualNeural', 'en-IN-PrabhatNeural']
+          : ['en-US-JennyNeural', 'en-US-AvaMultilingualNeural', 'en-IN-NeerjaNeural'];
 
   const opts = new ProsodyOptions();
   if (emotionHint === 'romantic' || emotionHint === 'soft' || emotionHint === 'careful') {
@@ -567,32 +559,19 @@ async function synthesizeEdgeNeuralAudio({ text, persona = 'female', emotionHint
   }
 
   for (const vc of voicePool) {
-    const tts = new MsEdgeTTS();
-    try {
-      await tts.setMetadata(vc, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-      const { audioStream } = tts.toStream(clean, opts);
-      const chunks = [];
-      for await (const ch of audioStream) chunks.push(ch);
-      const buf = Buffer.concat(chunks);
-      if (buf.length > 200) {
-        return { ok: true, provider: 'edge-neural', voice: vc, format: 'audio/mp3', audio: buf.toString('base64') };
-      }
-    } catch {
-      /* try next candidate voice */
-    } finally {
-      try { if (typeof tts.close === 'function') tts.close(); } catch {}
-    }
+    const out = await runEdgeVoiceWithTimeout(vc, clean, opts, 4500);
+    if (out) return out;
   }
   return null;
 }
 
-export async function synthesizeSaasSpeech({ text, persona = 'female', voiceProfile = '', emotionHint = 'warm', styleCue = STYLE_CUE_MAP.warm, geminiKey = '', openaiKey = '' }) {
-  // 1. Expressive Gemini 3.8 Neural TTS first (true emotional/romantic voice in Urdu/Roman Urdu/English)
-  if (geminiKey) {
+export async function synthesizeSaasSpeech({ text, persona = 'female', voiceProfile = '', emotionHint = 'warm', styleCue = STYLE_CUE_MAP.warm, geminiKey = '', openaiKey = '', preferEngine = '' }) {
+  // 1. Expressive Gemini 3.8 Neural TTS first (true emotional/romantic voice in Urdu/Roman Urdu/English for crisp short turns)
+  if (geminiKey && preferEngine !== 'edge') {
     const gemOut = await synthesizeGeminiAudio({ text, apiKey: geminiKey, persona, voiceProfile, emotionHint, styleCue });
     if (gemOut) return gemOut;
   }
-  // 2. Fast Free Microsoft Edge Neural Voices (never picks opposite gender)
+  // 2. Fast Free Microsoft Edge Neural Voices (bounded 4.5s per-voice socket race; never falls back to opposite gender)
   try {
     const edgeOut = await synthesizeEdgeNeuralAudio({ text, persona, emotionHint });
     if (edgeOut) return edgeOut;
@@ -636,8 +615,10 @@ async function callCloudLLM({ provider, apiKey, model, systemPrompt, history, us
     : [];
 
   if (prov === 'gemini') {
-    const modelsToTry = [...new Set([chosenModel, 'gemini-2.5-flash', 'gemini-2.0-flash'])];
-    let lastErr = 'Gemini request failed';
+    const modelsToTry = [...new Set([chosenModel, 'gemini-2.5-flash', 'gemini-3.8-flash', 'gemini-2.5-flash-lite'])].filter(
+      (m) => m && !/^gemini-2\.0/i.test(m)
+    );
+    const errors = [];
     for (const mdl of modelsToTry) {
       const contents = [
         ...trimmedHistory.map((h) => ({
@@ -661,9 +642,9 @@ async function callCloudLLM({ provider, apiKey, model, systemPrompt, history, us
         const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
         if (text.trim()) return { text: text.trim(), modelUsed: mdl, providerUsed: 'gemini' };
       }
-      lastErr = `Gemini HTTP ${resp.status}: ${(await resp.text()).slice(0, 220)}`;
+      errors.push(`${mdl} HTTP ${resp.status}: ${(await resp.text()).slice(0, 140)}`);
     }
-    throw new Error(lastErr);
+    throw new Error(`Gemini error (${errors[0] || 'failed'})`);
   }
 
   if (prov === 'anthropic') {
@@ -1154,21 +1135,36 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
 
       const actionSchemaGuide =
         product === 'school'
-          ? `UI & DATABASE ACTIONS (emit <action>{JSON}</action> at the very end ONLY when executing right now):
+          ? `UI & DATABASE ACTIONS (emit <action>{JSON}</action> at the very end when executing — ONLY fullName/name & core field are required; NEVER ask for optional rollNo, phone, email!):
   - Navigate to any tab: {"type":"navigate","tab":"dashboard|students|teachers|classes|attendance|hifz|timetable|store|fees|accounts|salaries|exams|certificates|family_accounts|transport|communications|reports|settings"}
-  - Enroll student: {"type":"add_student","fullName":"...","fatherName":"...","className":"Class 1","rollNo":"...","phone":"...","email":"...","monthlyFee":2000}
-  - Update student fee: {"type":"update_student_fee","fullName":"...","monthlyFee":3000}
+  - Enroll student: {"type":"add_student","fullName":"...","fatherName":"Guardian","className":"Class 1","monthlyFee":2000}
+  - Update student monthly fee: {"type":"update_student_fee","fullName":"...","monthlyFee":3000}
+  - Collect / receive fee payment: {"type":"collect_fee","fullName":"...","amount":2500,"month":"Current Month"}
+  - Mark class or student attendance: {"type":"mark_attendance","className":"Class 1","status":"Present|Absent|Leave","studentName":""}
+  - Hire / add teacher: {"type":"add_teacher","fullName":"...","subject":"...","salary":25000,"phone":""}
+  - Delete / remove student: {"type":"delete_student","fullName":"..."}
+  - Add campus expense: {"type":"add_expense","amount":500,"title":"..."}
   - Add store product: {"type":"add_store_product","name":"...","category":"Books|Uniform|Stationery|Canteen","price":350,"stock":50}`
           : product === 'pharmigo'
-            ? `UI & DATABASE ACTIONS (emit <action>{JSON}</action> at the very end ONLY when executing right now):
-  - Navigate to tab: {"type":"navigate","tab":"dashboard|pos|inventory|expiry|suppliers|customers|reports|settings|narcotics"}
-  - Add medicine: {"type":"add_medicine","name":"...","price":30,"stock":100,"category":"Tablets|Syrups|Capsules|Injections|General"}`
+            ? `UI & DATABASE ACTIONS (emit <action>{JSON}</action> at the very end — NEVER ask for optional barcode, batch, or salt if name & price are given!):
+  - Navigate to tab: {"type":"navigate","tab":"dashboard|pos|inventory|expiry|suppliers|customers|reports|settings|narcotics|purchase"}
+  - Add medicine: {"type":"add_medicine","name":"...","price":30,"category":"Tablets|Syrups|Capsules|Injections|General"}
+  - Update medicine price: {"type":"update_medicine","name":"...","price":35}
+  - Delete medicine: {"type":"delete_medicine","name":"..."}
+  - Add pharmacy expense: {"type":"add_expense","amount":500,"note":"..."}`
             : product === 'restaurant'
-              ? `UI & DATABASE ACTIONS (emit <action>{JSON}</action> at the very end ONLY when executing right now):
-  - Navigate to tab: {"type":"navigate","tab":"dashboard|pos|kds|tables|rooms|menu|inventory|expenses|staff|riders|reports|settings"}
-  - Add menu dish: {"type":"add_dish","name":"...","price":450,"category":"Fast Food|Desi|BBQ|Drinks|Desserts"}`
-              : `UI & NAVIGATION ACTIONS (emit <action>{JSON}</action> at the very end ONLY when executing right now):
-  - Navigate route: {"type":"navigate","route":"/|/pos|/products|/sales|/customers|/suppliers|/expenses|/reports|/settings"}`;
+              ? `UI & DATABASE ACTIONS (emit <action>{JSON}</action> at the very end — NEVER ask for optional cost or urdu name!):
+  - Navigate to tab: {"type":"navigate","tab":"dashboard|pos|kitchen|tables|rooms|menu|inventory|expenses|staff|riders|reports|settings"}
+  - Add menu dish: {"type":"add_dish","name":"...","price":450,"category":"Fast Food|Desi|BBQ|Drinks|Desserts"}
+  - Update dish price: {"type":"update_dish","name":"...","price":500}
+  - Delete dish: {"type":"delete_dish","name":"..."}
+  - Add expense: {"type":"add_expense","amount":500,"note":"..."}`
+              : `UI & DATABASE ACTIONS (emit <action>{JSON}</action> at the very end — NEVER ask for optional barcode/phone!):
+  - Navigate route: {"type":"navigate","route":"/|/pos|/products|/sales|/customers|/suppliers|/expenses|/reports|/settings|/van-loading"}
+  - Add product: {"type":"add_product","name":"...","price":500,"stock":20}
+  - Update product price: {"type":"update_price","name":"...","price":550}
+  - Add expense: {"type":"create_expense","amount":500,"note":"..."}
+  - Add customer: {"type":"create_customer","name":"...","phone":""}`;
 
       const sysPrompt = `You are ${personaIdentity}, embedded inside ${portalRoleMap[product] || product}.
 Tenant Portal: ${tenantId} | Current User Role: ${userRole} | Tone Preference: ${voiceEmotion}
@@ -1291,6 +1287,7 @@ INSTRUCTIONS & CAPABILITIES:
 
       const geminiKey = String(row.api_keys?.gemini || process.env.GEMINI_API_KEY || '').trim();
       const openaiKey = String(row.api_keys?.openai || process.env.OPENAI_API_KEY || '').trim();
+      const preferEngine = String(body.preferEngine || '').trim().toLowerCase();
 
       const out = await synthesizeSaasSpeech({
         text,
@@ -1300,6 +1297,7 @@ INSTRUCTIONS & CAPABILITIES:
         styleCue: moodInfo.styleCue,
         geminiKey,
         openaiKey,
+        preferEngine,
       });
 
       if (!out.ok) {
