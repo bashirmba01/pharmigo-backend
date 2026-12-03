@@ -9,6 +9,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { query, initSchema } from './db.js';
 import { mountDesktopAndAdminRoutes } from './desktop_licensing.js';
+import { mountSaasAiRoutes } from './saasAiCopilot.js';
 
 const __filename_idx = fileURLToPath(import.meta.url);
 const __dirname_idx = path.dirname(__filename_idx);
@@ -2111,6 +2112,7 @@ app.post('/api/shopigo/sync-batch', async (req, res) => {
 // 7. MBA SOFTHUB DESKTOP HWID TRIAL/LICENSE V2 + ADMIN DASHBOARD
 // ─────────────────────────────────────────────────────────────
 mountDesktopAndAdminRoutes(app, { query, jwtSecret: JWT_SECRET });
+mountSaasAiRoutes(app, { query, normalizeTenant });
 const adminPublicDir = path.resolve(__dirname_idx, '..', 'public', 'admin');
 app.get('/admin', (_req, res) => res.sendFile(path.join(adminPublicDir, 'index.html')));
 app.use('/admin', express.static(adminPublicDir));
