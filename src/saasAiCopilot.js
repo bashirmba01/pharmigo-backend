@@ -182,7 +182,7 @@ export async function fetchLiveNews({ domain = 'pakistan', queryText = '', regio
 
 function detectNewsIntent(prompt) {
   const low = String(prompt || '').toLowerCase();
-  const isNews = /(news|khabar|khabrain|headline|headlines|aaj ki|taza|today rate|gold rate|dollar rate|petrol price|weather|mausam|match score|cricket|research|psx|stock market|breaking)/.test(low)
+  const isNews = /(?:news|khabar|khabrain|headline|headlines|aaj\s+k[ai]|aj\s+k[ai]|taza|today rate|gold rate|dollar rate|petrol price|weather|mausam|match score|cricket|research|psx|stock market|breaking)/.test(low)
     || /(خبریں|تازہ خبر|آج کا ریٹ|ڈالر|سونا|موسم)/.test(prompt || '');
   if (!isNews) return null;
 
@@ -196,6 +196,39 @@ function detectNewsIntent(prompt) {
   const isHeadlines = /(news|khabar|khabrain|headline|headlines|خبریں)/.test(low);
   const isTopicSearch = !isHeadlines && /(gold rate|dollar rate|petrol price|weather|mausam|cricket match|psx today|share price)/.test(low);
   return { domain, queryText: isTopicSearch ? prompt : '' };
+}
+
+const STYLE_CUE_MAP = {
+  romantic: 'soft, affectionate, warm, gentle and expressive with tender warmth',
+  delighted: 'warm, delighted, smiling and conversational',
+  excited: 'bright, warm, joyful and energetic',
+  warm: 'warm, caring, human and conversational',
+  soft: 'soft, gentle, soothing and reassuring',
+  clear: 'crisp, warm, poised news anchor clarity',
+  urgent: 'firm, clear and urgent',
+};
+
+function normalizeLangMode(mode, prompt = '') {
+  const m = String(mode || '').trim().toLowerCase();
+  if (m === 'en' || m === 'english') return 'en';
+  if (m === 'roman' || m === 'roman_urdu' || m === 'hinglish') return 'roman_urdu';
+  if (m === 'ur' || m === 'urdu' || m === 'ur_script') return 'urdu';
+  const s = String(prompt || '').trim();
+  if (/[\u0600-\u06FF]/.test(s)) return 'urdu';
+  if (/(?:^|[\s,\-])(?:assalam|salam|aj|aaj|kesy|kese|kaise|kya|kia|hai|hain|hoon|hu|karo|kar|aap|ap|main|mai|acha|theek|batao|bata|sunao|khabar|khabrain|dekho|shukriya|madad|kitna|kitni|dakhla|fees|sabaq|chalan|challan)(?:$|[\s,\-.!?])/i.test(s)) {
+    return 'roman_urdu';
+  }
+  return 'auto';
+}
+
+function extractSpeechSection(rawText) {
+  const raw = String(rawText || '');
+  const m = raw.match(/<speech>([\s\S]*?)<\/speech>/i);
+  const cleanDisplay = raw.replace(/<speech>[\s\S]*?<\/speech>/gi, '').trim();
+  return {
+    displayRaw: cleanDisplay || raw.trim(),
+    explicitSpeech: m ? m[1].trim() : '',
+  };
 }
 
 function stripActingBracketsOnly(text) {
@@ -217,27 +250,32 @@ function stripStageTags(text) {
     .trim();
 }
 
-function inferMoodAndTone(replyText) {
+function inferMoodAndTone(replyText, explicitEmotion = '') {
+  const em = String(explicitEmotion || '').trim().toLowerCase();
+  if (em && STYLE_CUE_MAP[em]) {
+    return { mood: em === 'romantic' ? 'warm' : em, emotionHint: em, styleCue: STYLE_CUE_MAP[em] };
+  }
   const raw = String(replyText || '');
   const brackets = [...raw.matchAll(/\[([^\]]{1,50})\]/g)].map((m) => m[1].toLowerCase());
   const bracketStr = brackets.join(' ');
 
-  if (/(excited|bright|cheer)/.test(bracketStr)) return { mood: 'excited', emotionHint: 'excited', styleCue: 'bright, warm and excited' };
-  if (/(delighted|warm|laugh|chuckle|smiling)/.test(bracketStr)) return { mood: 'happy', emotionHint: 'delighted', styleCue: 'warm, delighted and conversational' };
-  if (/(soft|sigh|whisper|gentle|sad)/.test(bracketStr)) return { mood: 'careful', emotionHint: 'soft', styleCue: 'soft, gentle and reassuring' };
-  if (/(urgent|firm|warning)/.test(bracketStr)) return { mood: 'careful', emotionHint: 'urgent', styleCue: 'firm, clear and urgent' };
+  if (/(romantic|tender|affection|loving)/.test(bracketStr)) return { mood: 'warm', emotionHint: 'romantic', styleCue: STYLE_CUE_MAP.romantic };
+  if (/(excited|bright|cheer)/.test(bracketStr)) return { mood: 'excited', emotionHint: 'excited', styleCue: STYLE_CUE_MAP.excited };
+  if (/(delighted|warm|laugh|chuckle|smiling)/.test(bracketStr)) return { mood: 'happy', emotionHint: 'delighted', styleCue: STYLE_CUE_MAP.delighted };
+  if (/(soft|sigh|whisper|gentle|sad)/.test(bracketStr)) return { mood: 'careful', emotionHint: 'soft', styleCue: STYLE_CUE_MAP.soft };
+  if (/(urgent|firm|warning)/.test(bracketStr)) return { mood: 'careful', emotionHint: 'urgent', styleCue: STYLE_CUE_MAP.urgent };
 
   const low = stripStageTags(raw).toLowerCase();
   if (/(warning|alert|error|expired|shortage|due|arrears|low stock|urgent|خبردار|ختم)/.test(low)) {
-    return { mood: 'careful', emotionHint: 'soft', styleCue: 'soft, gentle and reassuring' };
+    return { mood: 'careful', emotionHint: 'soft', styleCue: STYLE_CUE_MAP.soft };
   }
   if (/(congrat|success|added|updated|saved|great|excellent|kamyab|مبارک|محفوظ)/.test(low)) {
-    return { mood: 'happy', emotionHint: 'delighted', styleCue: 'warm, delighted and conversational' };
+    return { mood: 'happy', emotionHint: 'delighted', styleCue: STYLE_CUE_MAP.delighted };
   }
-  if (/(headline|breaking|live|news|taza|خبریں)/.test(low)) {
-    return { mood: 'curious', emotionHint: 'warm', styleCue: 'clear, engaging news anchor warmth' };
+  if (/(headline|breaking|live|news|taza|khabrain|خبریں)/.test(low)) {
+    return { mood: 'curious', emotionHint: 'clear', styleCue: STYLE_CUE_MAP.clear };
   }
-  return { mood: 'warm', emotionHint: 'warm', styleCue: 'warm, natural and conversational' };
+  return { mood: 'warm', emotionHint: 'warm', styleCue: STYLE_CUE_MAP.warm };
 }
 
 function detectSpeechScript(text) {
@@ -245,7 +283,7 @@ function detectSpeechScript(text) {
   if (!s) return 'english';
   if (/[\u067c\u0681\u0685\u0689\u0693\u0696\u069a\u06ab\u06bc\u06cd\u06d0]/.test(s)) return 'pashto';
   if (/[\u0600-\u06FF]/.test(s)) return 'urdu_script';
-  if (/(?:^|[\s,\-])(?:assalam|salam|wa\s*alaikum|kya|hai|hain|hoon|hu|karo|kar|aap|ap|main|acha|theek|batao|sunao|dekho|shukriya|huzoor|madad)(?:$|[\s,\-.!?])/i.test(s)) {
+  if (/(?:^|[\s,\-])(?:assalam|salam|wa\s*alaikum|aj|aaj|kya|kia|hai|hain|hoon|hu|karo|kar|aap|ap|main|mai|acha|theek|kesy|kese|kaise|batao|sunao|khabar|khabrain|dekho|shukriya|huzoor|madad)(?:$|[\s,\-.!?])/i.test(s)) {
     return 'roman_urdu';
   }
   return 'english';
@@ -275,75 +313,116 @@ function isMalePersona(persona) {
   return p === 'male' || p === 'apex' || p === 'jarvis' || p === 'male_apex';
 }
 
-function cleanForFlowingSpeech(text) {
-  return String(text || '')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/https?:\/\/\S+/g, '')
-    .replace(/[*#_~`>•|]+/g, ' ')
-    .replace(/\s*[—–]+\s*/g, ' ')
-    .replace(/(?:Admission No|Roll No)\s*[:\-]\s*[A-Z0-9\-]+/gi, '')
-    .replace(/:\s*/g, ' ')
-    .replace(/\(([^)]*)\)/g, ' $1 ')
-    .replace(/,\s*,+/g, ',')
-    .replace(/\n+/g, '. ')
-    .replace(/\s+/g, ' ')
-    .trim();
+const VALID_GEMINI_VOICES = new Set(['Aoede', 'Leda', 'Kore', 'Zephyr', 'Charon', 'Orus', 'Fenrir', 'Puck']);
+
+function resolveGeminiVoiceName(persona = 'female', voiceProfile = '', emotionHint = 'warm') {
+  const vp = String(voiceProfile || '').trim();
+  if (vp && VALID_GEMINI_VOICES.has(vp)) return vp;
+  if (isMalePersona(persona)) {
+    return emotionHint === 'romantic' || emotionHint === 'soft' ? 'Orus' : 'Charon';
+  }
+  return emotionHint === 'romantic' || emotionHint === 'soft' ? 'Leda' : 'Aoede';
 }
 
-async function synthesizeGeminiAudio({ text, apiKey, persona = 'female', styleCue = 'warm, natural and conversational' }) {
+function cleanForFlowingSpeech(text, { preserveSoundCues = false } = {}) {
+  let t = String(text || '');
+  if (preserveSoundCues) {
+    t = t.replace(/\[([^\]]{1,40})\]/g, (_, inner) => {
+      const low = inner.toLowerCase().trim();
+      if (/(laugh|chuckle|sigh|gasp|short pause|soft)/.test(low) && !low.includes(' ')) return `<${low}>`;
+      if (low === 'short pause') return '<short pause>';
+      return ' ';
+    });
+  } else {
+    t = t.replace(/\[[^\]]{1,60}\]\s*/g, ' ').replace(/<[a-z\- ]{2,20}>\s*/gi, ' ');
+  }
+  t = t
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[\u{1F300}-\u{1F9FF}\u{2600}-\u{27BF}]/gu, ' ')
+    // Strip RSS/HTTP date timestamps and parenthetical metadata so TTS never reads digits one by one
+    .replace(/\((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[^)]*\)/gi, ' ')
+    .replace(/\((?:Verified Sources?|Live [^)]*|GMT|UTC[^)]*)\)/gi, ' ')
+    .replace(/(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s+\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4}(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?(?:\s*(?:GMT|UTC|PKT|[+-]\d{4}))?/gi, ' ')
+    .replace(/\b\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?Z?)?\b/g, ' ')
+    // Strip markdown headings, bold/italic markers, bullet symbols, and list prefixes ("1. ", "2) ")
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/(?:^|\s)_([^_]+)_(?=\s|$|[.,!])/g, ' $1 ')
+    .replace(/(?:^|\n)\s*\d+[.)]\s+/g, '\n')
+    .replace(/(?:^|\n)\s*[-•*+]+\s+/g, '\n')
+    .replace(/(?:^|\n)\s*(?:ماخذ|Source|Sources|Makhaz)\s*:\s*/gi, ' ')
+    .replace(/(?:Admission No|Roll No|ID|SKU|INV)\s*[:\-]\s*[A-Z0-9\-]+/gi, ' ')
+    .replace(/[*#_~`>•◆✓▶|]+/g, ' ')
+    .replace(/\s*[—–]+\s*/g, ', ')
+    .replace(/[:;]+/g, ', ')
+    .replace(/\u061f/g, '?')
+    .replace(/؟/g, '?')
+    .replace(/\u06d4/g, '.')
+    .replace(/۔/g, '.')
+    .replace(/\n+/g, '. ')
+    // Collapse any double dots/commas so TTS never speaks "dot dot" or "comma"
+    .replace(/([.,!?])\s*(?:[.,!?\-–—]+\s*)+/g, '$1 ')
+    .replace(/\s+([.,!?])/g, '$1')
+    .replace(/^\s*[.,!?;:\-–—]+\s*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (t.length > 440) {
+    const sub = t.slice(0, 440);
+    const cut = Math.max(sub.lastIndexOf('. '), sub.lastIndexOf('? '), sub.lastIndexOf('! '));
+    t = cut > 140 ? sub.slice(0, cut + 1).trim() : sub.replace(/\s+\S*$/, '').trim();
+  }
+  return t;
+}
+
+async function synthesizeGeminiAudio({ text, apiKey, persona = 'female', voiceProfile = '', emotionHint = 'warm', styleCue = STYLE_CUE_MAP.warm }) {
   const key = String(apiKey || '').trim();
   if (!key) return null;
-  const isMale = isMalePersona(persona);
-  const voiceName = isMale ? 'Charon' : 'Aoede';
-
-  // Convert [warm, ...] stage tags into clean spoken text + inline tags for Gemini TTS
-  const spokenRaw = String(text || '')
-    .replace(/\[([^\]]{1,40})\]/g, (_, inner) => {
-      const low = inner.toLowerCase().trim();
-      if (/(laugh|chuckle|sigh|gasp|short pause)/.test(low)) return `<${low}>`;
-      return '';
-    });
-  const spoken = cleanForFlowingSpeech(spokenRaw).slice(0, 700);
+  const voiceName = resolveGeminiVoiceName(persona, voiceProfile, emotionHint);
+  const spoken = cleanForFlowingSpeech(text, { preserveSoundCues: true });
   if (!spoken) return null;
 
-  // 1. Official Gemini 3.8 TTS Interactions API (returns WAV directly, 6.5s timeout so never hangs)
+  // 1. MBA-Jinn Expressive Gemini 3.8 TTS (:generateContent with speechMetadata.style, ~1.7s latency)
   for (const mdl of ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts']) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 6500);
+    const timer = setTimeout(() => ctrl.abort(), 7500);
     try {
-      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${mdl}:generateContent`;
+      const resp = await fetch(url, {
         method: 'POST',
         signal: ctrl.signal,
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: mdl,
-          input: [{
-            type: 'user_input',
-            content: [{
-              type: 'text',
+          contents: [{
+            role: 'user',
+            parts: [{
               text: spoken,
-              annotations: [{ type: 'speech_metadata', style: styleCue }],
+              speechMetadata: { style: styleCue || STYLE_CUE_MAP.warm },
             }],
           }],
-          response_format: { type: 'audio', mime_type: 'audio/wav' },
-          generation_config: { speech_config: [{ voice: voiceName }] },
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+            },
+          },
         }),
       });
       if (resp.ok) {
         const data = await resp.json();
-        let b64 = data?.output_audio?.data || '';
-        if (!b64 && Array.isArray(data?.steps)) {
-          for (const st of data.steps) {
-            if (Array.isArray(st?.content)) {
-              const aud = st.content.find((c) => c?.type === 'audio' && c?.data);
-              if (aud) b64 = aud.data;
-            }
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        for (const p of parts) {
+          const b64 = p?.inlineData?.data;
+          if (b64 && b64.length > 100) {
+            const raw = Buffer.from(b64, 'base64');
+            const isWav = raw.length > 12 && raw.toString('ascii', 0, 4) === 'RIFF';
+            const wavBuf = isWav ? raw : pcm16ToWavBuffer(raw, 24000, 1);
+            return { ok: true, provider: mdl, voice: voiceName, style: styleCue, format: 'audio/wav', audio: wavBuf.toString('base64') };
           }
-        }
-        if (b64 && b64.length > 200) {
-          return { ok: true, provider: mdl, voice: voiceName, format: 'audio/wav', audio: b64 };
         }
       }
     } catch {
@@ -355,22 +434,26 @@ async function synthesizeGeminiAudio({ text, apiKey, persona = 'female', styleCu
 
   // 2. Gemini 2.5 Preview TTS via generateContent (PCM16 -> WAV)
   try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6500);
     const resp = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(key)}`,
       {
         method: 'POST',
+        signal: ctrl.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: `Speak naturally in ${styleCue} tone: ${spoken}` }] }],
+          contents: [{ parts: [{ text: `Speak naturally in a ${styleCue} voice: ${cleanForFlowingSpeech(text)}` }] }],
           generationConfig: {
             responseModalities: ['AUDIO'],
             speechConfig: {
-              voiceConfig: { prebuiltVoiceConfig: { voiceName: isMale ? 'Charon' : 'Kore' } },
+              voiceConfig: { prebuiltVoiceConfig: { voiceName: isMalePersona(persona) ? 'Charon' : 'Kore' } },
             },
           },
         }),
       }
     );
+    clearTimeout(timer);
     if (resp.ok) {
       const data = await resp.json();
       const parts = data?.candidates?.[0]?.content?.parts || [];
@@ -383,7 +466,7 @@ async function synthesizeGeminiAudio({ text, apiKey, persona = 'female', styleCu
           return {
             ok: true,
             provider: 'gemini-2.5-flash-preview-tts',
-            voice: isMale ? 'Charon' : 'Kore',
+            voice: isMalePersona(persona) ? 'Charon' : 'Kore',
             format: 'audio/wav',
             audio: wavBuf.toString('base64'),
           };
@@ -399,14 +482,7 @@ async function synthesizeGeminiAudio({ text, apiKey, persona = 'female', styleCu
 async function synthesizeEdgeNeuralAudio({ text, persona = 'female', emotionHint = 'warm' }) {
   const { MsEdgeTTS, OUTPUT_FORMAT, ProsodyOptions } = await import('msedge-tts');
   const script = detectSpeechScript(text);
-  const clean = cleanForFlowingSpeech(stripActingBracketsOnly(text))
-    .replace(/\u061f/g, '?')
-    .replace(/؟/g, '?')
-    .replace(/\u06d4/g, '.')
-    .replace(/۔/g, '.')
-    .replace(/,\s*/g, ' ')
-    .slice(0, 750)
-    .trim();
+  const clean = cleanForFlowingSpeech(text, { preserveSoundCues: false });
   if (!clean) return null;
 
   const isMale = isMalePersona(persona);
@@ -417,19 +493,19 @@ async function synthesizeEdgeNeuralAudio({ text, persona = 'female', emotionHint
         : ['ur-PK-UzmaNeural', 'ur-IN-GulNeural']
       : script === 'roman_urdu'
         ? isMale
-          ? ['hi-IN-MadhurNeural', 'en-US-AndrewMultilingualNeural']
-          : ['hi-IN-SwaraNeural', 'en-US-AvaMultilingualNeural']
+          ? ['en-US-AndrewMultilingualNeural', 'hi-IN-MadhurNeural']
+          : ['en-US-AvaMultilingualNeural', 'hi-IN-SwaraNeural', 'en-US-JennyNeural']
         : isMale
           ? ['en-US-AndrewMultilingualNeural', 'en-US-GuyNeural']
           : ['en-US-AvaMultilingualNeural', 'en-US-JennyNeural'];
 
   const opts = new ProsodyOptions();
-  if (emotionHint === 'excited' || emotionHint === 'delighted') {
-    opts.rate = 1.05;
-    opts.pitch = '+3Hz';
-  } else if (emotionHint === 'soft' || emotionHint === 'careful') {
+  if (emotionHint === 'romantic' || emotionHint === 'soft' || emotionHint === 'careful') {
     opts.rate = 0.94;
-    opts.pitch = '-2Hz';
+    opts.pitch = emotionHint === 'romantic' ? '+1Hz' : '-1Hz';
+  } else if (emotionHint === 'excited' || emotionHint === 'delighted') {
+    opts.rate = 1.04;
+    opts.pitch = '+2Hz';
   } else {
     opts.rate = 1.0;
   }
@@ -454,13 +530,13 @@ async function synthesizeEdgeNeuralAudio({ text, persona = 'female', emotionHint
   return null;
 }
 
-export async function synthesizeSaasSpeech({ text, persona = 'female', emotionHint = 'warm', styleCue = 'warm, natural', geminiKey = '', openaiKey = '' }) {
-  // 1. Try Gemini Expressive Neural TTS first (true human emotional voice in Urdu/Roman Urdu/English)
+export async function synthesizeSaasSpeech({ text, persona = 'female', voiceProfile = '', emotionHint = 'warm', styleCue = STYLE_CUE_MAP.warm, geminiKey = '', openaiKey = '' }) {
+  // 1. Expressive Gemini 3.8 Neural TTS first (true emotional/romantic voice in Urdu/Roman Urdu/English)
   if (geminiKey) {
-    const gemOut = await synthesizeGeminiAudio({ text, apiKey: geminiKey, persona, styleCue });
+    const gemOut = await synthesizeGeminiAudio({ text, apiKey: geminiKey, persona, voiceProfile, emotionHint, styleCue });
     if (gemOut) return gemOut;
   }
-  // 2. Try Free Microsoft Edge Neural Voices (Male Asad/Madhur/Andrew, Female Uzma/Swara/Ava)
+  // 2. Fast Free Microsoft Edge Neural Voices (never picks opposite gender)
   try {
     const edgeOut = await synthesizeEdgeNeuralAudio({ text, persona, emotionHint });
     if (edgeOut) return edgeOut;
@@ -475,7 +551,7 @@ export async function synthesizeSaasSpeech({ text, persona = 'female', emotionHi
       const resp = await fetch('https://api.openai.com/v1/audio/speech', {
         method: 'POST',
         headers: { Authorization: `Bearer ${openaiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'tts-1', voice, input: stripStageTags(text).slice(0, 750) }),
+        body: JSON.stringify({ model: 'tts-1', voice, input: cleanForFlowingSpeech(text) }),
       });
       if (resp.ok) {
         const ab = Buffer.from(await resp.arrayBuffer());
@@ -736,6 +812,9 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
         newsRegion: row.preferences?.newsRegion || 'PK',
         personaTone: row.preferences?.personaTone || 'warm',
         agentPersona: row.preferences?.agentPersona || 'female',
+        languageMode: row.preferences?.languageMode || 'auto',
+        voiceEmotion: row.preferences?.voiceEmotion || 'warm',
+        voiceProfile: row.preferences?.voiceProfile || '',
       },
     };
   }
@@ -905,37 +984,61 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
         });
       }
 
+      const agentPersonaEarly = isMalePersona(body.agentPersona || row.preferences?.agentPersona || 'female')
+        ? 'male'
+        : 'female';
+      const languageModeEarly = normalizeLangMode(body.languageMode || body.preferredLanguage || row.preferences?.languageMode || 'auto', prompt);
+
       // If no LLM API key is configured anywhere yet, return rich news directly or clean setup prompt
       if (candidates.length === 0) {
         if (newsItems.length > 0) {
           const listTxt = newsItems
-            .map((n, i) => `${i + 1}. **${n.title}** _(${n.source}${n.pubDate ? ` • ${n.pubDate.slice(0, 16)}` : ''})_`)
+            .map((n, i) => `${i + 1}. **${n.title}** _(${n.source})_`)
             .join('\n');
+          const topSpoken = newsItems.slice(0, 3).map((n) => cleanForFlowingSpeech(n.title)).filter(Boolean).join('. ');
+          const directIntro =
+            languageModeEarly === 'en'
+              ? `Here are today's latest headlines. ${topSpoken}`
+              : languageModeEarly === 'urdu'
+                ? `آج کی تازہ خبریں یہ ہیں۔ ${topSpoken}`
+                : `Aaj ki taza khabrain yeh hain. ${topSpoken}`;
           return res.json({
             ok: true,
             mode: 'news_direct',
+            persona: agentPersonaEarly,
+            languageMode: languageModeEarly,
             mood: 'curious',
-            emotionHint: 'warm',
+            emotionHint: 'clear',
             newsItems,
             needsKey: true,
-            reply: `📰 **Live ${newsIntent.domain.toUpperCase()} Headlines:**\n\n${listTxt}\n\n💡 _Tip: Advanced Cloud AI analysis ke liye **🔑 AI Keys** button mein apni free Gemini ya Groq key add karein._`,
+            speechText: cleanForFlowingSpeech(directIntro),
+            reply:
+              languageModeEarly === 'en'
+                ? `📰 **Live ${newsIntent.domain.toUpperCase()} Headlines:**\n\n${listTxt}\n\n💡 _Tip: Add your free Gemini or Groq key in **🔑 AI Keys** for full bilingual AI summaries._`
+                : `📰 **Live ${newsIntent.domain.toUpperCase()} Headlines:**\n\n${listTxt}\n\n💡 _Tip: Advanced Cloud AI analysis ke liye **🔑 AI Keys** button mein apni free Gemini ya Groq key add karein._`,
           });
         }
+        const setupReply =
+          languageModeEarly === 'en'
+            ? '🔑 To unlock Cloud AI replies and Gemini 3.8 expressive voice, click **🔑 AI Keys** at the top and save your free Gemini or Groq key.'
+            : '🔑 Full Advanced Cloud AI (`Gemini / Groq / GPT / Claude`) aur Gemini 3.8 emotional voice ke liye upar **🔑 AI Keys** icon par apni free Gemini key save karein. Offline ERP commands abhi bhi kaam kar rahe hain!';
         return res.json({
           ok: true,
           mode: 'needs_key',
+          persona: agentPersonaEarly,
+          languageMode: languageModeEarly,
           needsKey: true,
           mood: 'helpful',
           emotionHint: 'warm',
-          reply:
-            '🔑 Full Advanced Cloud AI (`Gemini / Groq / GPT / Claude`) use karne ke liye upar **🔑 AI Keys** icon par click karke apni free Gemini ya Groq API key save karein. Offline instant ERP entries aur bulk lists abhi bhi kaam kar rahi hain!',
+          speechText: cleanForFlowingSpeech(setupReply),
+          reply: setupReply,
         });
       }
 
       const newsBlock =
         newsItems.length > 0
           ? `\nVERIFIED LIVE NEWS & RESEARCH SOURCES (${new Date().toISOString()}):\n` +
-            newsItems.map((n, i) => `${i + 1}. [${n.source}] ${n.title} (${n.pubDate}) — ${n.summary}`).join('\n')
+            newsItems.map((n, i) => `${i + 1}. [${n.source}] ${n.title} — ${n.summary}`).join('\n')
           : '';
 
       const portalRoleMap = {
@@ -948,23 +1051,43 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
       const agentPersona = isMalePersona(body.agentPersona || row.preferences?.agentPersona || 'female')
         ? 'male'
         : 'female';
+      const voiceEmotion = String(body.voiceEmotion || row.preferences?.voiceEmotion || row.preferences?.personaTone || 'warm').trim().toLowerCase();
+      const voiceProfile = String(body.voiceProfile || row.preferences?.voiceProfile || '').trim();
+      const languageMode = normalizeLangMode(body.languageMode || body.preferredLanguage || row.preferences?.languageMode || 'auto', prompt);
+
+      const languageRule =
+        languageMode === 'en'
+          ? 'STRICT LANGUAGE RULE: The user has selected ENGLISH MODE. You MUST write BOTH the visible reply AND <speech> 100% in natural, fluent ENGLISH ONLY — even if the user wrote Roman Urdu like "aj ka news" or "kesy ho". NEVER output Urdu Arabic script or Roman Urdu.'
+          : languageMode === 'roman_urdu'
+            ? 'STRICT LANGUAGE RULE: The user requires ROMAN URDU. Write BOTH the visible reply AND <speech> 100% in natural, conversational Roman Urdu using Latin alphabet ONLY (for example: "Aaj ki taza khabrain yeh hain..."). NEVER output Urdu Arabic script (اردو حروف ہرگز استعمال نہ کریں).'
+            : languageMode === 'urdu'
+              ? 'STRICT LANGUAGE RULE: Write BOTH the visible reply AND <speech> in clear, natural Urdu Arabic script (اردو) with warm conversational flow.'
+              : 'LANGUAGE RULE: Match the exact script of the user query cleanly (English -> English; Roman Urdu -> Latin-script Roman Urdu, NEVER switch to Arabic Urdu script; Urdu script -> Urdu).';
+
+      const stylePersonality =
+        voiceEmotion === 'romantic'
+          ? 'Express gentle affection, soft warmth, and heartfelt human care like a deeply devoted, charming executive partner.'
+          : 'Speak with genuine MBA-Jinn human warmth, grace, and clarity (never stiff or robotic).';
+
       const personaIdentity =
         agentPersona === 'male'
-          ? 'APEX (Confident, warm, courteous Male Executive Assistant — Urdu/Roman-Urdu/English)'
-          : 'MIRA (Warm, empathetic, natural Female Neural Assistant — Urdu/Roman-Urdu/English)';
+          ? 'APEX (Confident, warm, caring Male Executive Assistant — English / Roman Urdu / Urdu)'
+          : 'MIRA (Warm, empathetic, affectionate, natural Female Neural Assistant — English / Roman Urdu / Urdu)';
 
       const sysPrompt = `You are ${personaIdentity}, embedded inside ${portalRoleMap[product] || product}.
-Tenant Portal: ${tenantId} | Current User Role: ${userRole} | Persona Tone: ${row.preferences?.personaTone || 'warm'}
+Tenant Portal: ${tenantId} | Current User Role: ${userRole} | Tone Preference: ${voiceEmotion}
+${stylePersonality}
 LIVE PORTAL TELEMETRY (use exact figures cleanly when asked about business/school/pharmacy/restaurant numbers):
 ${JSON.stringify(liveContext, null, 2).slice(0, 3200)}
 ${newsBlock}
 
 INSTRUCTIONS & CAPABILITIES:
-1. Reply in the EXACT language & script of the user: English, Roman Urdu (Hinglish), Urdu Arabic script (اردو), Arabic, or Pashto. Write naturally the way a warm human speaks (never stiff or robotic).
-2. Prefix ONLY the opening with one subtle emotional stage direction in square brackets from: [warm, delighted], [bright, excited], [soft and slow], [warm], [reassuring]. Keep the tag in English while your message matches the user's language.
-3. For live news / gold-dollar rates / world affairs: rely strictly on the VERIFIED LIVE NEWS SOURCES above; summarize cleanly with sources.
+1. ${languageRule}
+2. Prefix ONLY the very start with one emotional stage bracket from: [warm, delighted], [romantic, soft], [bright, excited], [soft and slow], [warm].
+3. For live news / gold-dollar rates / world affairs: rely strictly on the VERIFIED LIVE NEWS SOURCES above; summarize concisely without printing raw GMT timestamps unless specifically asked.
 4. For ERP data entry or edits: guide clearly with exact values or confirm before saving. Never claim writes succeeded unless confirmed.
-5. Keep replies concise and natural (2-5 crisp sentences unless user asks for a detailed report).`;
+5. Keep replies concise and natural (2-5 crisp sentences unless user asks for a detailed report).
+6. IMPORTANT FOR VOICE QUALITY: At the end of your response, always include a concise <speech>...</speech> tag (2-3 natural spoken sentences matching the exact required language above) written purely for voice playback: NO bullet numbers ("1."), NO asterisks, NO URLs, NO GMT dates, NO emojis, NO double dots or extra commas — just smooth spoken sentences.`;
 
       let llmOut = null;
       const errList = [];
@@ -986,35 +1109,53 @@ INSTRUCTIONS & CAPABILITIES:
       if (!llmOut || !llmOut.text) {
         if (newsItems.length > 0) {
           const listTxt = newsItems
-            .map((n, i) => `${i + 1}. **${n.title}** _(${n.source}${n.pubDate ? ` • ${n.pubDate.slice(0, 16)}` : ''})_`)
+            .map((n, i) => `${i + 1}. **${n.title}** _(${n.source})_`)
             .join('\n');
+          const topHeadlines = newsItems.slice(0, 3).map((n) => cleanForFlowingSpeech(n.title)).filter(Boolean).join('. ');
+          const directIntro =
+            languageMode === 'en'
+              ? `Here are today's latest headlines. ${topHeadlines}`
+              : languageMode === 'urdu'
+                ? `آج کی تازہ خبریں یہ ہیں۔ ${topHeadlines}`
+                : `Aaj ki taza khabrain yeh hain. ${topHeadlines}`;
           return res.json({
             ok: true,
             mode: 'news_direct',
             persona: agentPersona,
+            voiceProfile: resolveGeminiVoiceName(agentPersona, voiceProfile, voiceEmotion),
             mood: 'curious',
-            emotionHint: 'warm',
+            emotionHint: voiceEmotion || 'clear',
+            languageMode,
             newsItems,
-            speechText: `[warm] Aaj ki taza headlines: ${newsItems.slice(0, 3).map((n) => n.title).join('. ')}`,
-            reply: `📰 **Live ${(newsIntent?.domain || 'pakistan').toUpperCase()} Headlines:**\n\n${listTxt}`,
+            speechText: cleanForFlowingSpeech(directIntro),
+            reply:
+              languageMode === 'en'
+                ? `📰 **Live ${(newsIntent?.domain || 'pakistan').toUpperCase()} Headlines:**\n\n${listTxt}`
+                : languageMode === 'urdu'
+                  ? `📰 **آج کی تازہ خبریں (${(newsIntent?.domain || 'pakistan').toUpperCase()}):**\n\n${listTxt}`
+                  : `📰 **Aaj Ki Taza Khabrain (${(newsIntent?.domain || 'pakistan').toUpperCase()}):**\n\n${listTxt}`,
           });
         }
         throw new Error(errList[0] || 'All configured AI providers failed to respond');
       }
 
-      const moodInfo = inferMoodAndTone(llmOut.text);
-      const cleanReply = stripActingBracketsOnly(llmOut.text) || llmOut.text;
+      const { displayRaw, explicitSpeech } = extractSpeechSection(llmOut.text);
+      const moodInfo = inferMoodAndTone(displayRaw, voiceEmotion);
+      const cleanReply = stripActingBracketsOnly(displayRaw) || displayRaw;
+      const cleanSpoken = cleanForFlowingSpeech(explicitSpeech || cleanReply, { preserveSoundCues: true }) || stripStageTags(cleanReply);
       res.json({
         ok: true,
         mode: 'cloud_llm',
         provider: llmOut.providerUsed,
         model: llmOut.modelUsed,
         persona: agentPersona,
+        voiceProfile: resolveGeminiVoiceName(agentPersona, voiceProfile, moodInfo.emotionHint),
         mood: moodInfo.mood,
         emotionHint: moodInfo.emotionHint,
+        languageMode,
         newsItems,
         needsKey: false,
-        speechText: llmOut.text,
+        speechText: cleanSpoken,
         reply: cleanReply,
       });
     } catch (err) {
@@ -1029,7 +1170,7 @@ INSTRUCTIONS & CAPABILITIES:
     }
   });
 
-  // 6. POST /api/ai/tts — Expressive Male/Female Neural Speech (Gemini Expressive TTS -> Edge Neural -> OpenAI)
+  // 6. POST /api/ai/tts — Expressive Male/Female Neural Speech (Gemini 3.8 Expressive TTS -> Edge Neural -> OpenAI)
   app.post('/api/ai/tts', async (req, res) => {
     try {
       const body = req.body || {};
@@ -1040,8 +1181,10 @@ INSTRUCTIONS & CAPABILITIES:
       const tenantId = resolveTen(req, product);
       const row = await readTenantSettings(tenantId, product);
       const persona = String(body.persona || row.preferences?.agentPersona || 'female').trim().toLowerCase();
-      const moodInfo = inferMoodAndTone(text);
-      const emotionHint = String(body.emotion || moodInfo.emotionHint || 'warm').trim().toLowerCase();
+      const voiceProfile = String(body.voiceProfile || row.preferences?.voiceProfile || '').trim();
+      const explicitEmotion = String(body.emotion || row.preferences?.voiceEmotion || '').trim().toLowerCase();
+      const moodInfo = inferMoodAndTone(text, explicitEmotion);
+      const emotionHint = explicitEmotion || moodInfo.emotionHint || 'warm';
 
       const geminiKey = String(row.api_keys?.gemini || process.env.GEMINI_API_KEY || '').trim();
       const openaiKey = String(row.api_keys?.openai || process.env.OPENAI_API_KEY || '').trim();
@@ -1049,6 +1192,7 @@ INSTRUCTIONS & CAPABILITIES:
       const out = await synthesizeSaasSpeech({
         text,
         persona,
+        voiceProfile,
         emotionHint,
         styleCue: moodInfo.styleCue,
         geminiKey,
