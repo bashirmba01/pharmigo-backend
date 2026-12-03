@@ -275,6 +275,23 @@ function isMalePersona(persona) {
   return p === 'male' || p === 'apex' || p === 'jarvis' || p === 'male_apex';
 }
 
+function cleanForFlowingSpeech(text) {
+  return String(text || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/[*#_~`>•|]+/g, ' ')
+    .replace(/\s*[—–]+\s*/g, ' ')
+    .replace(/(?:Admission No|Roll No)\s*[:\-]\s*[A-Z0-9\-]+/gi, '')
+    .replace(/:\s*/g, ' ')
+    .replace(/\(([^)]*)\)/g, ' $1 ')
+    .replace(/,\s*,+/g, ',')
+    .replace(/\n+/g, '. ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 async function synthesizeGeminiAudio({ text, apiKey, persona = 'female', styleCue = 'warm, natural and conversational' }) {
   const key = String(apiKey || '').trim();
   if (!key) return null;
@@ -282,24 +299,23 @@ async function synthesizeGeminiAudio({ text, apiKey, persona = 'female', styleCu
   const voiceName = isMale ? 'Charon' : 'Aoede';
 
   // Convert [warm, ...] stage tags into clean spoken text + inline tags for Gemini TTS
-  const spoken = String(text || '')
+  const spokenRaw = String(text || '')
     .replace(/\[([^\]]{1,40})\]/g, (_, inner) => {
       const low = inner.toLowerCase().trim();
       if (/(laugh|chuckle|sigh|gasp|short pause)/.test(low)) return `<${low}>`;
       return '';
-    })
-    .replace(/https?:\/\/\S+/g, '')
-    .replace(/[*#_~`>]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 750);
+    });
+  const spoken = cleanForFlowingSpeech(spokenRaw).slice(0, 700);
   if (!spoken) return null;
 
-  // 1. Official Gemini 3.8 TTS Interactions API (returns WAV directly)
+  // 1. Official Gemini 3.8 TTS Interactions API (returns WAV directly, 6.5s timeout so never hangs)
   for (const mdl of ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts']) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6500);
     try {
       const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
         method: 'POST',
+        signal: ctrl.signal,
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: mdl,
@@ -332,6 +348,8 @@ async function synthesizeGeminiAudio({ text, apiKey, persona = 'female', styleCu
       }
     } catch {
       /* try fallback model */
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -381,13 +399,13 @@ async function synthesizeGeminiAudio({ text, apiKey, persona = 'female', styleCu
 async function synthesizeEdgeNeuralAudio({ text, persona = 'female', emotionHint = 'warm' }) {
   const { MsEdgeTTS, OUTPUT_FORMAT, ProsodyOptions } = await import('msedge-tts');
   const script = detectSpeechScript(text);
-  const clean = stripStageTags(text)
-    .replace(/https?:\/\/\S+/g, '')
+  const clean = cleanForFlowingSpeech(stripActingBracketsOnly(text))
     .replace(/\u061f/g, '?')
     .replace(/؟/g, '?')
     .replace(/\u06d4/g, '.')
     .replace(/۔/g, '.')
-    .slice(0, 800)
+    .replace(/,\s*/g, ' ')
+    .slice(0, 750)
     .trim();
   if (!clean) return null;
 
