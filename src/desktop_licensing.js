@@ -803,18 +803,20 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       const days = Math.min(365, Math.max(1, parseInt(String(req.query.days || '30'), 10) || 30));
       const prodFilter = product === 'ALL' ? null : product;
 
-      const [machAll, licAll, saasAll, legAll, payAll, actAll] = await Promise.all([
+      const [machAll, licAll, saasAll, legAll, payAll, actAll, ipTrialAll] = await Promise.all([
         query(`SELECT * FROM mba_desktop_machines`),
         query(`SELECT * FROM mba_desktop_licenses ORDER BY created_at DESC`),
         query(`SELECT * FROM saas_domains ORDER BY updated_at DESC`).catch(() => ({ rows: [] })),
         query(`SELECT * FROM mba_legacy_hwid_keys`).catch(() => ({ rows: [] })),
         query(`SELECT * FROM mba_payments WHERE status = 'paid' ORDER BY paid_at DESC`),
         query(`SELECT * FROM mba_activity_logs ORDER BY created_at DESC LIMIT 80`),
+        query(`SELECT * FROM saas_ip_trials ORDER BY last_seen_at DESC`).catch(() => ({ rows: [] })),
       ]);
 
       const machRes = { rows: machAll.rows.filter((r) => matchesProductFilter(r.product_code, product)) };
       const licRes = { rows: licAll.rows.filter((r) => matchesProductFilter(r.product_code, product)) };
       const saasRes = { rows: saasAll.rows.filter((r) => matchesProductFilter(r.product_code, product)) };
+      const ipTrialRes = { rows: ipTrialAll.rows.filter((r) => matchesProductFilter(r.product_code, product)) };
       const legRes = { rows: legAll.rows.filter((r) => matchesProductFilter(r.product_code, product)) };
       const payRes = { rows: payAll.rows.filter((r) => matchesProductFilter(r.product_code, product)) };
       const actRes = { rows: actAll.rows.filter((r) => matchesProductFilter(r.product_code, product)).slice(0, 40) };
@@ -828,6 +830,7 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       const machines = machRes.rows;
       const licenses = licRes.rows;
       const saasRows = saasRes.rows;
+      const ipTrials = ipTrialRes.rows;
 
       const activeDesktopLicenses = licenses.filter(
         (l) => l.status === 'active' && (!l.expires_at || new Date(l.expires_at).getTime() > nowMs)
@@ -841,13 +844,35 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       const trialsRunningSaas = saasRows.filter(
         (s) => s.status === 'trial' && s.expires_at && new Date(s.expires_at).getTime() > nowMs
       ).length;
+      const trialsRunningIp = ipTrials.filter(
+        (t) => t.status === 'trial' && t.expires_at && new Date(t.expires_at).getTime() > nowMs
+      ).length;
+      const trialsOnlineIp = ipTrials.filter(
+        (t) => t.last_seen_at && new Date(t.last_seen_at).getTime() >= fifteenMinAgo && t.expires_at && new Date(t.expires_at).getTime() > nowMs
+      ).length;
+      const trialsExpiredIp = ipTrials.filter(
+        (t) => t.status === 'expired' || (t.status === 'trial' && t.expires_at && new Date(t.expires_at).getTime() <= nowMs)
+      ).length;
+      const trialsConvertedIp = ipTrials.filter((t) => t.status === 'converted').length;
+      const locationCounts = new Map();
+      for (const t of ipTrials) {
+        if (t.status === 'trial' && t.expires_at && new Date(t.expires_at).getTime() > nowMs) {
+          const loc = [t.city, t.country || 'PK'].filter(Boolean).join(', ') || 'Unknown';
+          locationCounts.set(loc, (locationCounts.get(loc) || 0) + 1);
+        }
+      }
+      const activeTrialLocations = [...locationCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 12)
+        .map(([location, count]) => ({ location, count }));
+
       const onlineDesktop = machines.filter(
         (m) => m.last_heartbeat_at && new Date(m.last_heartbeat_at).getTime() >= fifteenMinAgo
       ).length;
       const onlineSaas = saasRows.filter(
         (s) => s.last_seen_at && new Date(s.last_seen_at).getTime() >= fifteenMinAgo
       ).length;
-      const onlineNow = onlineDesktop + onlineSaas;
+      const onlineNow = onlineDesktop + Math.max(onlineSaas, trialsOnlineIp);
 
       const becamePaid = machines.filter((m) => m.status === 'active' && m.license_key).length;
       const endedNotPaid = machines.filter(
@@ -886,13 +911,32 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       );
       const activeLegacyKeys = (legRes.rows || []).filter((l) => l.status === 'active').length;
 
+      const enrichedIpTrials = ipTrials.map((t) => {
+        const seenMs = t.last_seen_at ? new Date(t.last_seen_at).getTime() : 0;
+        const expMs = t.expires_at ? new Date(t.expires_at).getTime() : 0;
+        const daysRemaining = expMs ? Math.ceil((expMs - nowMs) / (1000 * 86400)) : 0;
+        const effectiveStatus = t.status === 'revoked' ? 'revoked' : (t.status === 'converted' ? 'converted' : (daysRemaining >= 0 ? 'trial' : 'expired'));
+        return {
+          ...t,
+          online: seenMs >= fifteenMinAgo,
+          days_remaining: daysRemaining,
+          effective_status: effectiveStatus,
+          location: [t.city, t.region, t.country].filter(Boolean).join(', ') || t.country || 'Unknown',
+        };
+      });
+
       return res.json({
         ok: true,
         kpis: {
           active_licenses: activeDesktopLicenses + activeSaas + activeLegacyKeys,
           revenue_this_month_usd: Number(revMonthUsd.toFixed(2)),
           revenue_all_time_usd: Number(revAllUsd.toFixed(2)),
-          trials_running: trialsRunningDesktop + trialsRunningSaas,
+          trials_running: trialsRunningDesktop + trialsRunningSaas + trialsRunningIp,
+          trials_running_web_ip: trialsRunningIp,
+          trials_total_web_ip: ipTrials.length,
+          trials_online_web_ip: trialsOnlineIp,
+          trials_expired_web_ip: trialsExpiredIp,
+          trials_converted_web_ip: trialsConvertedIp,
           total_pcs: machines.length,
           total_saas_portals: saasRows.length,
           active_saas_portals: activeSaas,
@@ -902,11 +946,22 @@ export function mountDesktopAndAdminRoutes(app, deps) {
           online_desktop: onlineDesktop,
           online_saas: onlineSaas,
         },
+        web_trial_summary: {
+          total: ipTrials.length,
+          active: trialsRunningIp,
+          online_now: trialsOnlineIp,
+          expired: trialsExpiredIp,
+          converted: trialsConvertedIp,
+          locations: activeTrialLocations,
+        },
+        ip_trials: enrichedIpTrials.slice(0, 100),
         pending_saas_list: pendingSaasRows.slice(0, 12),
         trial_conversion: {
-          became_paid: becamePaid,
-          trial_ended_not_paid: endedNotPaid,
-          conversion_pct: conversionPct,
+          became_paid: becamePaid + trialsConvertedIp,
+          trial_ended_not_paid: endedNotPaid + trialsExpiredIp,
+          conversion_pct: (becamePaid + trialsConvertedIp + endedNotPaid + trialsExpiredIp) > 0
+            ? Math.round(((becamePaid + trialsConvertedIp) / (becamePaid + trialsConvertedIp + endedNotPaid + trialsExpiredIp)) * 100)
+            : conversionPct,
         },
         revenue_series: revenueSeries,
         expiring_soon: expiringSoon,

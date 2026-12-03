@@ -218,6 +218,101 @@ function verifySaasLicenseKeyServer(keyInput, domain, expectedProduct = '') {
   return { valid: false, message: 'Invalid SaaS Key Format. Expected MBA-SAAS-PHM-... or PHARM-...' };
 }
 
+function canonicalSaasProduct(code = 'PHM') {
+  const c = String(code || 'PHM').toUpperCase().trim();
+  if (['SCH', 'SCHOOL', 'MAD', 'MADRASA'].includes(c)) return 'SCH';
+  if (['RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY'].includes(c)) return 'RES';
+  if (['SHP', 'SHOPIGO', 'BAG', 'CHK', 'RETAIL', 'GROCERY'].includes(c)) return 'SHP';
+  return 'PHM';
+}
+
+const ipGeoCache = new Map();
+function isPublicIp(ip) {
+  if (!ip) return false;
+  if (ip === '::1' || ip === '127.0.0.1' || ip === '0.0.0.0') return false;
+  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fe80:|fc00:|fd00:)/i.test(ip)) return false;
+  return true;
+}
+
+async function resolveGeoForIp(ipAddr, req) {
+  const hdrCountry = String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || '').trim().toUpperCase().slice(0, 8);
+  const hdrCity = String(req.headers['cf-ipcity'] || req.headers['x-vercel-ip-city'] || '').trim().slice(0, 64);
+  const hdrRegion = String(req.headers['cf-region'] || req.headers['x-vercel-ip-country-region'] || '').trim().slice(0, 64);
+
+  if (hdrCity && hdrCountry) {
+    return { country: hdrCountry, region: hdrRegion, city: hdrCity };
+  }
+
+  const cached = ipAddr ? ipGeoCache.get(ipAddr) : null;
+  if (cached && Date.now() - cached.ts < 24 * 3600 * 1000) {
+    return {
+      country: hdrCountry || cached.country || 'PK',
+      region: hdrRegion || cached.region || '',
+      city: hdrCity || cached.city || '',
+    };
+  }
+
+  let country = hdrCountry || 'PK';
+  let region = hdrRegion || '';
+  let city = hdrCity || '';
+
+  if (isPublicIp(ipAddr)) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1400);
+    try {
+      const geoRes = await fetch(`https://ipwho.is/${encodeURIComponent(ipAddr)}`, { signal: controller.signal });
+      if (geoRes.ok) {
+        const g = await geoRes.json();
+        if (g && g.success !== false) {
+          country = String(g.country_code || country || 'PK').toUpperCase().slice(0, 8);
+          region = String(g.region || region || '').slice(0, 64);
+          city = String(g.city || city || '').slice(0, 64);
+        }
+      }
+    } catch {
+      // Non-fatal fallback
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (ipAddr) {
+    ipGeoCache.set(ipAddr, { country, region, city, ts: Date.now() });
+  }
+  return { country, region, city };
+}
+
+function evaluateIpTrialRow(ipRow) {
+  if (!ipRow) {
+    return { isLocked: true, status: 'unactivated', effectiveStatus: 'suspended', daysRemaining: 0, graceDaysRemaining: 0, isTrial: true };
+  }
+  if (ipRow.status === 'revoked') {
+    return {
+      isLocked: true,
+      status: 'revoked',
+      effectiveStatus: 'suspended',
+      daysRemaining: 0,
+      graceDaysRemaining: 0,
+      expiresAt: ipRow.expires_at ? new Date(ipRow.expires_at).toISOString().split('T')[0] : 'REVOKED',
+      isTrial: true,
+    };
+  }
+  const now = new Date();
+  now.setUTCHours(0, 0, 0, 0);
+  const exp = new Date(ipRow.expires_at);
+  const expDay = new Date(exp);
+  expDay.setUTCHours(0, 0, 0, 0);
+  const daysRemaining = Math.ceil((expDay.getTime() - now.getTime()) / (1000 * 86400));
+  const expStr = exp.toISOString().split('T')[0];
+  if (daysRemaining > 7) {
+    return { isLocked: false, status: 'trial', effectiveStatus: 'active', daysRemaining, graceDaysRemaining: 0, expiresAt: expStr, isTrial: true };
+  }
+  if (daysRemaining >= 0) {
+    return { isLocked: false, status: 'trial', effectiveStatus: 'expiring_soon', daysRemaining, graceDaysRemaining: 0, expiresAt: expStr, isTrial: true };
+  }
+  return { isLocked: true, status: 'expired', effectiveStatus: 'suspended', daysRemaining, graceDaysRemaining: 0, expiresAt: expStr, isTrial: true };
+}
+
 function evaluateSaasRow(row) {
   if (!row) return { isLocked: true, status: 'unactivated', effectiveStatus: 'suspended', daysRemaining: 0, graceDaysRemaining: 0 };
   if (row.status === 'revoked') {
@@ -629,15 +724,127 @@ async function handleSaasStatusOrHeartbeat(req, res) {
       }
     }
 
-    const row = result.rows[0];
-    if (shouldLogHeartbeat) {
-      await query(
-        `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, country, details) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
-        [row.product_code || productCode, eventName, domain, ipAddr, country, JSON.stringify({ status: row.status, clientName: row.client_name })]
-      ).catch(() => {});
+    const userAgent = String(req.headers['user-agent'] || '').slice(0, 200);
+    const canonProd = canonicalSaasProduct(row.product_code || productCode);
+    const evalRes = evaluateSaasRow(row);
+
+    // 1. If Domain is explicitly REVOKED by admin -> locked
+    if (row.status === 'revoked') {
+      return res.json({
+        ok: true,
+        domain: row.domain,
+        domainHash: computeDomainHash8(row.domain),
+        clientName: row.client_name,
+        productCode: row.product_code,
+        planTier: row.plan_tier,
+        maxBranches: row.max_branches,
+        maxCounters: row.max_counters,
+        licenseKey: row.license_key,
+        serverUtc: new Date().toISOString(),
+        ...evalRes,
+      });
     }
 
-    const evalRes = evaluateSaasRow(row);
+    // 2. If Domain has a Paid Active License (not expired) -> unlocked for ALL authorized users/IPs!
+    if (row.status === 'active' && !evalRes.isLocked) {
+      return res.json({
+        ok: true,
+        domain: row.domain,
+        domainHash: computeDomainHash8(row.domain),
+        clientName: row.client_name,
+        productCode: row.product_code,
+        planTier: row.plan_tier,
+        maxBranches: row.max_branches,
+        maxCounters: row.max_counters,
+        licenseKey: row.license_key,
+        serverUtc: new Date().toISOString(),
+        ...evalRes,
+      });
+    }
+
+    // 3. Otherwise, check strict 1-Trial-per-IP-per-Software in `saas_ip_trials`!
+    const ipTrialQ = await query(
+      `SELECT * FROM saas_ip_trials WHERE ip_address = $1 AND product_code = $2 LIMIT 1`,
+      [ipAddr, canonProd]
+    ).catch(() => ({ rows: [] }));
+
+    if (ipTrialQ.rows.length > 0) {
+      const ipRow = ipTrialQ.rows[0];
+      const ipEval = evaluateIpTrialRow(ipRow);
+      // Update live telemetry & auto-mark expired if needed
+      const nextStatus = ipRow.status === 'trial' && ipEval.status === 'expired' ? 'expired' : ipRow.status;
+      await query(
+        `UPDATE saas_ip_trials
+         SET last_seen_at = now(),
+             ping_count = COALESCE(ping_count, 0) + 1,
+             domain = COALESCE(NULLIF($3, ''), domain),
+             status = $4,
+             user_agent = COALESCE(NULLIF($5, ''), user_agent)
+         WHERE id = $1 AND product_code = $2`,
+        [ipRow.id, canonProd, domain, nextStatus, userAgent]
+      ).catch(() => {});
+
+      if (ipRow.status === 'converted') {
+        return res.json({
+          ok: true,
+          domain: row.domain,
+          domainHash: computeDomainHash8(row.domain),
+          clientName: row.client_name,
+          productCode: row.product_code,
+          planTier: row.plan_tier,
+          maxBranches: row.max_branches,
+          maxCounters: row.max_counters,
+          licenseKey: row.license_key,
+          ipAddress: ipAddr,
+          location: [ipRow.city, ipRow.country].filter(Boolean).join(', '),
+          ipTrialUsed: true,
+          trialScope: 'ip',
+          serverUtc: new Date().toISOString(),
+          ...evalRes,
+        });
+      }
+
+      return res.json({
+        ok: true,
+        domain: row.domain,
+        domainHash: computeDomainHash8(row.domain),
+        clientName: ipRow.client_name || row.client_name,
+        productCode: row.product_code || canonProd,
+        planTier: 'ip_trial_30d',
+        maxBranches: row.max_branches,
+        maxCounters: row.max_counters,
+        licenseKey: row.license_key,
+        ipAddress: ipAddr,
+        location: [ipRow.city, ipRow.country].filter(Boolean).join(', '),
+        ipTrialUsed: true,
+        trialScope: 'ip',
+        trialDaysAvailable: 30,
+        serverUtc: new Date().toISOString(),
+        ...ipEval,
+      });
+    }
+
+    // 4. Legacy domain-level admin-granted trial fallback
+    if (row.status === 'trial' && !evalRes.isLocked) {
+      return res.json({
+        ok: true,
+        domain: row.domain,
+        domainHash: computeDomainHash8(row.domain),
+        clientName: row.client_name,
+        productCode: row.product_code,
+        planTier: row.plan_tier,
+        maxBranches: row.max_branches,
+        maxCounters: row.max_counters,
+        licenseKey: row.license_key,
+        ipAddress: ipAddr,
+        trialScope: 'domain',
+        trialDaysAvailable: 30,
+        serverUtc: new Date().toISOString(),
+        ...evalRes,
+      });
+    }
+
+    // 5. Unactivated / IP has NOT used a trial for this software yet -> allow 1-Month (30-Day) Trial button!
     res.json({
       ok: true,
       domain: row.domain,
@@ -648,8 +855,17 @@ async function handleSaasStatusOrHeartbeat(req, res) {
       maxBranches: row.max_branches,
       maxCounters: row.max_counters,
       licenseKey: row.license_key,
+      ipAddress: ipAddr,
+      ipTrialUsed: false,
+      trialDaysAvailable: 30,
       serverUtc: new Date().toISOString(),
-      ...evalRes,
+      isLocked: true,
+      status: 'unactivated',
+      effectiveStatus: 'suspended',
+      daysRemaining: 0,
+      graceDaysRemaining: 0,
+      expiresAt: 'Unactivated',
+      isTrial: false,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -659,14 +875,17 @@ async function handleSaasStatusOrHeartbeat(req, res) {
 app.get('/api/saas/status', handleSaasStatusOrHeartbeat);
 app.post('/api/saas/heartbeat', handleSaasStatusOrHeartbeat);
 
-// 2. Start 7-Day Web Trial (Strictly once per domain; blocked if revoked or already active/expired)
+// 2. Start 1-Month (30-Day) Web Trial (Strictly ONCE per IP per Software; never locked if domain has paid key)
 app.post('/api/saas/start-trial', async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
     const productCode = String(req.body?.productCode || req.query?.product || 'PHM').toUpperCase();
+    const canonProd = canonicalSaasProduct(productCode);
     const clientName = req.body?.clientName || defaultClientNameForProduct(domain, productCode);
-    const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
-    const country = String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || 'PK').trim().toUpperCase().slice(0, 8);
+    const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64) || '0.0.0.0';
+    const userAgent = String(req.headers['user-agent'] || '').slice(0, 200);
+    const geo = await resolveGeoForIp(ipAddr, req);
+    const country = geo.country || 'PK';
     const existing = await query(`SELECT * FROM saas_domains WHERE domain = $1`, [domain]);
 
     if (existing.rows.length > 0) {
@@ -674,33 +893,80 @@ app.post('/api/saas/start-trial', async (req, res) => {
       if (row.status === 'revoked') {
         return res.status(403).json({ ok: false, message: 'This domain has been revoked by MBA Software Hub.' });
       }
-      if (row.status !== 'unactivated') {
+      if (row.status === 'active') {
         const evalRes = evaluateSaasRow(row);
-        if (evalRes.isLocked) {
-          return res.status(403).json({ ok: false, message: 'Trial or subscription already used for this domain. Please enter a renewal license key.' });
+        if (!evalRes.isLocked) {
+          return res.json({ ok: true, domain: row.domain, ...evalRes });
         }
-        return res.json({ ok: true, domain: row.domain, ...evalRes });
       }
     }
 
-    const expDate = new Date(Date.now() + 7 * 86400 * 1000);
-    const updated = await query(
-      `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, expires_at, last_ip, last_country, ping_count, last_seen_at, updated_at)
-       VALUES ($1, $2, $3, 'trial', 'partner_enterprise', $4, $5, $6, 1, now(), now())
-       ON CONFLICT (domain) DO UPDATE SET
-         product_code = $3, status = 'trial', expires_at = $4, last_ip = $5, last_country = $6, ping_count = COALESCE(saas_domains.ping_count, 0) + 1, updated_at = now(), last_seen_at = now()
-       RETURNING *`,
-      [domain, clientName, productCode, expDate.toISOString(), ipAddr, country]
+    // Strict per-IP check in `saas_ip_trials`
+    const existingIp = await query(
+      `SELECT * FROM saas_ip_trials WHERE ip_address = $1 AND product_code = $2 LIMIT 1`,
+      [ipAddr, canonProd]
     );
+    if (existingIp.rows.length > 0) {
+      const ipRow = existingIp.rows[0];
+      if (ipRow.status === 'revoked') {
+        return res.status(403).json({ ok: false, message: 'Trial access from this IP address has been suspended.' });
+      }
+      const evalIp = evaluateIpTrialRow(ipRow);
+      if (evalIp.isLocked) {
+        await query(`UPDATE saas_ip_trials SET status = 'expired', last_seen_at = now() WHERE id = $1`, [ipRow.id]).catch(() => {});
+        return res.status(403).json({
+          ok: false,
+          message: `Free 1-Month (30-Day) Trial already used from this IP (${ipAddr}). Upgrade for $5/month or $120 Lifetime!`,
+        });
+      }
+      await query(`UPDATE saas_ip_trials SET last_seen_at = now(), ping_count = COALESCE(ping_count, 0) + 1 WHERE id = $1`, [ipRow.id]).catch(() => {});
+      return res.json({
+        ok: true,
+        message: `1-Month Free Trial already active for your IP (${evalIp.daysRemaining} days remaining)!`,
+        domain,
+        ipAddress: ipAddr,
+        location: [ipRow.city, ipRow.country].filter(Boolean).join(', '),
+        ipTrialUsed: true,
+        trialScope: 'ip',
+        ...evalIp,
+      });
+    }
+
+    const expDate = new Date(Date.now() + 30 * 86400 * 1000);
+    const insIp = await query(
+      `INSERT INTO saas_ip_trials (ip_address, product_code, domain, client_name, country, region, city, status, trial_started_at, expires_at, last_seen_at, ping_count, user_agent)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'trial', now(), $8, now(), 1, $9)
+       ON CONFLICT (ip_address, product_code) DO UPDATE SET last_seen_at = now()
+       RETURNING *`,
+      [ipAddr, canonProd, domain, clientName, country, geo.region || '', geo.city || '', expDate.toISOString(), userAgent]
+    );
+
+    // Ensure domain exists in saas_domains telemetry without locking shared host
+    await query(
+      `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, last_ip, last_country, ping_count, last_seen_at, updated_at)
+       VALUES ($1, $2, $3, 'unactivated', 'partner_enterprise', $4, $5, 1, now(), now())
+       ON CONFLICT (domain) DO UPDATE SET
+         last_ip = $4, last_country = $5, ping_count = COALESCE(saas_domains.ping_count, 0) + 1, updated_at = now(), last_seen_at = now()`,
+      [domain, clientName, productCode, ipAddr, country]
+    ).catch(() => {});
 
     await query(
       `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, country, details) VALUES ($1, 'saas_trial_started', $2, $3, $4, $5::jsonb)`,
-      [productCode, domain, ipAddr, country, JSON.stringify({ days: 7 })]
+      [canonProd, domain, ipAddr, country, JSON.stringify({ days: 30, city: geo.city || '', region: geo.region || '', scope: 'ip_1_month' })]
     ).catch(() => {});
 
-    const row = updated.rows[0];
-    const evalRes = evaluateSaasRow(row);
-    res.json({ ok: true, message: `7-Day Free Web Trial activated for ${domain}!`, domain, ...evalRes });
+    const ipRow = insIp.rows[0];
+    const evalIp = evaluateIpTrialRow(ipRow);
+    res.json({
+      ok: true,
+      message: `1-Month (30-Day) Free Web Trial activated for ${domain}!`,
+      domain,
+      ipAddress: ipAddr,
+      location: [geo.city, country].filter(Boolean).join(', '),
+      ipTrialUsed: true,
+      trialScope: 'ip',
+      ...evalIp,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -747,6 +1013,11 @@ app.post('/api/saas/activate-key', async (req, res) => {
        RETURNING *`,
       [domain, clientName, finalProd, check.cleanKey, check.planTier, check.maxBranches, check.maxCounters, check.expiresAt.toISOString(), ipAddr, country]
     );
+
+    await query(
+      `UPDATE saas_ip_trials SET status = 'converted', expires_at = GREATEST(expires_at, $3), domain = $4 WHERE ip_address = $1 AND product_code = $2`,
+      [ipAddr, canonicalSaasProduct(finalProd), check.expiresAt.toISOString(), domain]
+    ).catch(() => {});
 
     await query(
       `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, country, details) VALUES ($1, 'saas_key_activated', $2, $3, $4, $5::jsonb)`,
@@ -827,6 +1098,9 @@ app.get('/api/saas/domains', async (req, res) => {
       maxCounters: row.max_counters,
       licenseKey: row.license_key,
       notes: row.notes,
+      lastIp: row.last_ip || '',
+      lastCountry: row.last_country || 'PK',
+      pingCount: Number(row.ping_count || 0),
       lastSeenAt: row.last_seen_at,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -835,6 +1109,40 @@ app.get('/api/saas/domains', async (req, res) => {
     res.json({ ok: true, domains });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// 4b. Master Keygen Admin: List ALL Per-IP 30-Day Web Trials & Manage IP Trials
+app.post('/api/saas/admin/ip-trial/action', async (req, res) => {
+  if (!isMasterAuthorized(req)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
+  }
+  try {
+    const { action, id, ip_address, product_code } = req.body || {};
+    const whereClause = id ? `id = $1` : `ip_address = $1 AND product_code = $2`;
+    const whereParams = id ? [id] : [String(ip_address || ''), canonicalSaasProduct(product_code || 'PHM')];
+
+    if (action === 'delete') {
+      await query(`DELETE FROM saas_ip_trials WHERE ${whereClause}`, whereParams);
+      return res.json({ ok: true, message: 'IP trial record deleted (IP can re-try 1-month trial).' });
+    }
+    if (action === 'revoke') {
+      await query(`UPDATE saas_ip_trials SET status = 'revoked' WHERE ${whereClause}`, whereParams);
+      return res.json({ ok: true, message: 'IP trial access revoked.' });
+    }
+    if (action === 'extend_30d' || action === 'restore') {
+      const nextExpSql = action === 'extend_30d'
+        ? `GREATEST(expires_at, now()) + interval '30 days'`
+        : `GREATEST(expires_at, now() + interval '30 days')`;
+      await query(
+        `UPDATE saas_ip_trials SET status = 'trial', expires_at = ${nextExpSql} WHERE ${whereClause}`,
+        whereParams
+      );
+      return res.json({ ok: true, message: action === 'extend_30d' ? 'IP trial extended by +30 days.' : 'IP trial restored.' });
+    }
+    return res.status(400).json({ ok: false, error: 'Unsupported action' });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
   }
 });
 
@@ -885,7 +1193,7 @@ app.post('/api/saas/admin/update', async (req, res) => {
     }
 
     if (action === 'approve_trial') {
-      const expDate = new Date(Date.now() + 7 * 86400 * 1000);
+      const expDate = new Date(Date.now() + 30 * 86400 * 1000);
       const br = parseInt(branches, 10) || 50;
       const ct = parseInt(counters, 10) || 20;
       const r = await query(
@@ -901,16 +1209,16 @@ app.post('/api/saas/admin/update', async (req, res) => {
            notes = COALESCE(NULLIF($7, ''), saas_domains.notes),
            updated_at = now()
          RETURNING *`,
-        [domain, clientName || defaultClientNameForProduct(domain, cleanProd), cleanProd, br, ct, expDate.toISOString(), notes || '7-Day Trial approved by Admin']
+        [domain, clientName || defaultClientNameForProduct(domain, cleanProd), cleanProd, br, ct, expDate.toISOString(), notes || '1-Month (30d) Trial approved by Admin']
       );
       await query(
         `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, details) VALUES ($1, 'saas_trial_approved', $2, $3, $4::jsonb)`,
-        [cleanProd, domain, ipAddr, JSON.stringify({ days: 7 })]
+        [cleanProd, domain, ipAddr, JSON.stringify({ days: 30 })]
       ).catch(() => {});
       const row = r.rows[0];
       return res.json({
         ok: true,
-        message: `Domain "${domain}" approved for 7-Day Free SaaS Trial!`,
+        message: `Domain "${domain}" approved for 1-Month (30-Day) Free SaaS Trial!`,
         record: { ...row, ...evaluateSaasRow(row) },
       });
     }
@@ -963,6 +1271,11 @@ app.post('/api/saas/admin/update', async (req, res) => {
         [cleanProd, finalClient, licenseKey, Number(amountUsd) || 0, Number(amountPkr) || 0, String(paymentMethod || 'JazzCash'), `SaaS Domain: ${domain}${notes ? ' · ' + notes : ''}`]
       ).catch(() => {});
     }
+
+    await query(
+      `UPDATE saas_ip_trials SET status = 'converted', expires_at = GREATEST(expires_at, $3) WHERE domain = $1 AND product_code = $2`,
+      [domain, canonicalSaasProduct(cleanProd), expiresAt.toISOString()]
+    ).catch(() => {});
 
     await query(
       `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, details) VALUES ($1, 'saas_approved', $2, $3, $4::jsonb)`,

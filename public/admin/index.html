@@ -375,7 +375,7 @@
         <div id="pendingSaasBanner" class="alert-banner hidden">
           <div>
             <strong id="pendingBannerText">0 Cloud SaaS portal(s) awaiting admin approval</strong>
-            <span class="kpi-sub" style="display:block">New domains visiting your Cloudflare SaaS apps appear here automatically for 7d trial or paid approval.</span>
+            <span class="kpi-sub" style="display:block">New domains visiting your Cloudflare SaaS apps appear here automatically for 30-day trial or paid approval.</span>
           </div>
           <button type="button" id="btnJumpPendingSaas" class="btn btn-warn">Review Approvals -&gt;</button>
         </div>
@@ -383,10 +383,31 @@
         <div class="grid-kpi-6">
           <div class="card highlight-emerald"><span class="kpi-label">Active Licenses</span><span id="kpiActiveLic" class="kpi-val">0</span><span class="kpi-sub">V2 PCs + SaaS + ERP</span></div>
           <div class="card"><span class="kpi-label">Pending SaaS Approvals</span><span id="kpiPendingSaas" class="kpi-val" style="color:#fbbf24">0</span><span class="kpi-sub">Needs approval / key</span></div>
-          <div class="card"><span class="kpi-label">Trials Running</span><span id="kpiTrials" class="kpi-val" style="color:#38bdf8">0</span><span class="kpi-sub">72h PC + 7d Web</span></div>
+          <div class="card highlight-cyan"><span class="kpi-label">Web Trials (1-Mo / IP)</span><span id="kpiTrials" class="kpi-val" style="color:#38bdf8">0</span><span id="kpiTrialsSub" class="kpi-sub">72h PC + 30d Web</span></div>
           <div class="card highlight-cyan"><span class="kpi-label">Revenue This Month</span><span id="kpiRevMonth" class="kpi-val">$0</span><span id="kpiRevAllSub" class="kpi-sub">$0 all time</span></div>
           <div class="card"><span class="kpi-label">Registered PCs</span><span id="kpiTotalPcs" class="kpi-val">0</span><span id="kpiSaasSub" class="kpi-sub">0 SaaS portals</span></div>
           <div class="card"><span class="kpi-label">D:\school ERP Keys</span><span id="kpiLegacyKeys" class="kpi-val">0</span><span class="kpi-sub">Cloud synced HWID keys</span></div>
+        </div>
+
+        <!-- LIVE WEB TRIALS (PER-IP 1-MONTH GEO TELEMETRY) -->
+        <div class="card" style="margin-top:4px">
+          <div class="card-hdr">
+            <div>
+              <h3>Live Web Trials (Per-IP · 1 Month Active Regions)</h3>
+              <span id="webTrialLocMeta" class="kpi-sub">Total taken: 0 · Active: 0 · Online now: 0 · Converted: 0</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <span id="webTrialLocBadges" class="kpi-sub mono"></span>
+            </div>
+          </div>
+          <div tabindex="0" role="region" aria-label="Live Web Trials Overview" class="table-wrapper">
+            <table>
+              <thead>
+                <tr><th>IP &amp; Location</th><th>Software</th><th>Domain / Client</th><th>Status</th><th>Started &amp; Remaining</th><th>Pings</th><th>Controls</th></tr>
+              </thead>
+              <tbody id="tbodyIpTrialsOverview"></tbody>
+            </table>
+          </div>
         </div>
 
         <div class="grid-2" style="margin-top:4px">
@@ -439,7 +460,7 @@
         <div class="page-head">
           <div>
             <h2>SaaS Tenant Approvals &amp; Cloud Portals</h2>
-            <p>Approve pending web portals (Pharmigo · School · Madrasa · Restaurant · Shoppigo), grant 7-day trials, set branch/counter caps, or revoke live across all mobile/PC browsers.</p>
+            <p>Approve pending web portals (Pharmigo · School · Madrasa · Restaurant · Shoppigo), grant 30-day (1-month) trials, issue $5/mo or $120 Lifetime keys, or monitor live IP trial locations.</p>
           </div>
           <button type="button" id="btnOpenSaasDlg" class="btn btn-emerald">+ Approve / Issue SaaS Key</button>
         </div>
@@ -450,7 +471,7 @@
               <button type="button" class="sub-tab" role="tab" aria-selected="true" data-saas-st="ALL">All Portals</button>
               <button type="button" class="sub-tab" role="tab" aria-selected="false" data-saas-st="PENDING">Needs Approval</button>
               <button type="button" class="sub-tab" role="tab" aria-selected="false" data-saas-st="ACTIVE">Active Paid</button>
-              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-saas-st="TRIAL">7-Day Trial</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-saas-st="TRIAL">30-Day Trial</button>
               <button type="button" class="sub-tab" role="tab" aria-selected="false" data-saas-st="REVOKED">Revoked</button>
             </div>
             <select id="saasProdFilter" aria-label="Filter SaaS product" class="select-ctrl">
@@ -470,6 +491,23 @@
                 <tr><th>Domain / Live Tracking</th><th>Product</th><th>Client</th><th>Limits</th><th>Status</th><th>Active Period &amp; Remaining</th><th>SaaS Key</th><th>Approval &amp; Controls</th></tr>
               </thead>
               <tbody id="tbodySaas"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:4px">
+          <div class="card-hdr">
+            <div>
+              <h3>Per-IP 1-Month Web Trials Ledger</h3>
+              <span class="kpi-sub">Every visitor IP can activate 1 free 30-day trial per SaaS product. Full live IP, country/city &amp; usage tracking below.</span>
+            </div>
+          </div>
+          <div tabindex="0" role="region" aria-label="Per-IP Web Trials Table" class="table-wrapper">
+            <table>
+              <thead>
+                <tr><th>IP &amp; Geo Location</th><th>Software</th><th>Domain / Client</th><th>Status</th><th>30-Day Trial Period</th><th>Activity</th><th>IP Controls</th></tr>
+              </thead>
+              <tbody id="tbodyIpTrialsPortals"></tbody>
             </table>
           </div>
         </div>
@@ -814,13 +852,12 @@
         <div class="field">
           <label for="saasMonths">Approval Plan</label>
           <select id="saasMonths">
-            <option value="trial7">Grant 7-Day Free Web Trial</option>
-            <option value="1">Approve Paid — 1 Month</option>
-            <option value="3">Approve Paid — 3 Months</option>
-            <option value="6">Approve Paid — 6 Months</option>
-            <option value="12" selected>Approve Paid — 1 Year (12 Months)</option>
-            <option value="24">Approve Paid — 2 Years (24 Months)</option>
-            <option value="999">Approve Paid — Lifetime Enterprise</option>
+            <option value="trial30">Grant 1-Month (30-Day) Free Web Trial</option>
+            <option value="1" selected>Approve Paid — 1 Month ($5)</option>
+            <option value="3">Approve Paid — 3 Months ($15)</option>
+            <option value="6">Approve Paid — 6 Months ($30)</option>
+            <option value="12">Approve Paid — 1 Year ($60)</option>
+            <option value="999">Approve Paid — Lifetime One-Time ($120)</option>
           </select>
         </div>
       </div>
@@ -833,7 +870,7 @@
         <div class="field"><label for="saasCounters">Max Counters</label><input id="saasCounters" type="number" value="20" min="1" max="250" /></div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-        <div class="field"><label for="saasUsd">Paid USD (optional)</label><input id="saasUsd" type="number" step="0.01" min="0" value="0" /></div>
+        <div class="field"><label for="saasUsd">Paid USD (e.g. $5/mo or $120 Lifetime)</label><input id="saasUsd" type="number" step="0.01" min="0" value="5" /></div>
         <div class="field">
           <label for="saasMethod">Payment Method</label>
           <select id="saasMethod">
@@ -1239,6 +1276,16 @@
         }
       }
 
+      async function doIpTrialAction(payload) {
+        try {
+          const out = await apiFetch('/api/saas/admin/ip-trial/action', { method: 'POST', body: JSON.stringify(payload) });
+          await refreshAll();
+          showToast(out.message || 'IP trial updated.');
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      }
+
       async function doSaasAction(payload, showModal = false) {
         try {
           const res = await apiFetch('/api/saas/admin/update', { method: 'POST', body: JSON.stringify(payload) });
@@ -1298,13 +1345,92 @@
         document.getElementById('kpiPendingSaas').textContent = ov.kpis.pending_saas_approvals || 0;
         document.getElementById('kpiRevMonth').textContent = `$${ov.kpis.revenue_this_month_usd.toLocaleString()}`;
         document.getElementById('kpiRevAllSub').textContent = `$${ov.kpis.revenue_all_time_usd.toLocaleString()} all time`;
+        const wSum = ov.web_trial_summary || {};
         document.getElementById('kpiTrials').textContent = ov.kpis.trials_running;
+        const trialsSubEl = document.getElementById('kpiTrialsSub');
+        if (trialsSubEl) {
+          trialsSubEl.textContent = `${wSum.active || 0} active / ${wSum.total || 0} IP trials (${wSum.online_now || 0} live)`;
+        }
         document.getElementById('kpiTotalPcs').textContent = ov.kpis.total_pcs;
         document.getElementById('kpiSaasSub').textContent = `${ov.kpis.total_saas_portals} SaaS portals`;
         document.getElementById('kpiLegacyKeys').textContent = ov.kpis.legacy_keys_total || 0;
         const onDesk = Number(ov.kpis.online_desktop || 0);
         const onSaas = Number(ov.kpis.online_saas || 0);
         document.getElementById('onlineNowText').textContent = `${ov.kpis.online_now || 0} online (${onDesk} PC · ${onSaas} SaaS)`;
+
+        // Render Live Web Trials (Per-IP 1-Month Geo Telemetry)
+        const locMetaEl = document.getElementById('webTrialLocMeta');
+        if (locMetaEl) {
+          locMetaEl.textContent = `Total Trials Taken: ${wSum.total || 0} · Active Right Now: ${wSum.active || 0} · Online (<=15m): ${wSum.online_now || 0} · Expired: ${wSum.expired || 0} · Paid Converted: ${wSum.converted || 0}`;
+        }
+        const locBadgesEl = document.getElementById('webTrialLocBadges');
+        if (locBadgesEl) {
+          const locs = (wSum.locations || []).map((x) => `${x.location} (${x.count})`).join(' · ');
+          locBadgesEl.textContent = locs ? `Active From: ${locs}` : 'No active locations yet';
+        }
+        const renderIpTrialsTable = (tbId, rows) => {
+          const tb = document.getElementById(tbId);
+          if (!tb) return;
+          tb.replaceChildren();
+          (rows || []).forEach((it) => {
+            const tr = el('tr');
+            const thIp = el('th', '', null);
+            thIp.appendChild(el('div', 'mono', `${it.online ? '🟢 ' : ''}${it.ip_address || '—'}`));
+            thIp.appendChild(el('div', 'tl-meta', `${it.location || it.country || 'Unknown'} · Seen: ${fmtDateTime(it.last_seen_at)}`));
+            tr.appendChild(thIp);
+
+            const tdProd = el('td', '', null, 'Software');
+            tdProd.appendChild(el('span', 'tag tag-prod', it.product_code || 'PHM'));
+            tr.appendChild(tdProd);
+
+            const tdDom = el('td', '', null, 'Domain / Client');
+            tdDom.appendChild(el('div', 'mono', it.domain || '—'));
+            tdDom.appendChild(el('div', 'kpi-sub', it.client_name || '-'));
+            tr.appendChild(tdDom);
+
+            const effSt = it.effective_status || it.status || 'trial';
+            const tdSt = el('td', '', null, 'Status');
+            tdSt.appendChild(el('span', `tag tag-${effSt === 'converted' ? 'active' : effSt}`, effSt === 'trial' ? '1-mo trial active' : effSt));
+            tr.appendChild(tdSt);
+
+            tr.appendChild(makeTimelineTd({
+              label: '30-Day Trial Period',
+              startAt: it.trial_started_at,
+              expiresAt: it.expires_at,
+              status: effSt === 'converted' ? 'active' : effSt,
+            }));
+
+            tr.appendChild(el('td', 'mono', `${it.ping_count || 1} pings`, 'Pings'));
+
+            const tdCtrl = el('td', '', null, 'Controls');
+            const bExt = el('button', 'btn btn-sm btn-emerald', '+30d');
+            bExt.type = 'button';
+            bExt.addEventListener('click', () => doIpTrialAction({ action: 'extend_30d', id: it.id }));
+
+            const bRev = el('button', `btn btn-sm ${effSt === 'revoked' ? '' : 'btn-danger'}`, effSt === 'revoked' ? 'Restore' : 'Revoke');
+            bRev.type = 'button';
+            bRev.style.marginLeft = '4px';
+            bRev.addEventListener('click', () => doIpTrialAction({ action: effSt === 'revoked' ? 'restore' : 'revoke', id: it.id }));
+
+            const bDel = el('button', 'btn btn-sm', 'Reset IP');
+            bDel.type = 'button';
+            bDel.style.marginLeft = '4px';
+            bDel.addEventListener('click', () => doIpTrialAction({ action: 'delete', id: it.id }));
+
+            tdCtrl.append(bExt, bRev, bDel);
+            tr.appendChild(tdCtrl);
+            tb.appendChild(tr);
+          });
+          if (!tb.childElementCount) {
+            const emptyTr = el('tr');
+            const td = el('td', 'kpi-sub', 'No 1-month per-IP web trials started yet.');
+            td.colSpan = 7;
+            emptyTr.appendChild(td);
+            tb.appendChild(emptyTr);
+          }
+        };
+        renderIpTrialsTable('tbodyIpTrialsOverview', (ov.ip_trials || []).slice(0, 20));
+        renderIpTrialsTable('tbodyIpTrialsPortals', ov.ip_trials || []);
 
         const pendCount = Number(ov.kpis.pending_saas_approvals || 0);
         const saasBadge = document.getElementById('navSaasPendingBadge');
@@ -1338,7 +1464,7 @@
           left.appendChild(el('div', 'kpi-sub', `${s.product_code || 'PHM'} · ${s.client_name || 'Pending Portal'}`));
           const acts = el('div', '', '');
           acts.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
-          const bTr = el('button', 'btn btn-sm', '7d Trial');
+          const bTr = el('button', 'btn btn-sm', '30d Trial');
           bTr.type = 'button';
           bTr.addEventListener('click', () => doSaasAction({ action: 'approve_trial', domain: s.domain, productCode: s.product_code || 'PHM', clientName: s.client_name || '' }));
           const bAp = el('button', 'btn btn-sm btn-emerald', 'Approve + Key');
@@ -1511,7 +1637,7 @@
           bApp.type = 'button';
           bApp.addEventListener('click', () => openSaasModal({ domain: s.domain, productCode: s.product_code || 'PHM', clientName: s.client_name || '', branches: s.max_branches || 50, counters: s.max_counters || 20 }));
 
-          const bTri = el('button', 'btn btn-sm', '7d Trial');
+          const bTri = el('button', 'btn btn-sm', '30d Trial');
           bTri.type = 'button';
           bTri.style.marginLeft = '4px';
           bTri.addEventListener('click', () => doSaasAction({ action: 'approve_trial', domain: s.domain, clientName: s.client_name || '', productCode: s.product_code || 'PHM' }));
@@ -1851,14 +1977,27 @@
         }
       });
 
+      document.getElementById('saasMonths').addEventListener('change', (ev) => {
+        const v = ev.target.value;
+        const usdEl = document.getElementById('saasUsd');
+        if (!usdEl) return;
+        if (v === 'trial30') usdEl.value = '0';
+        else if (v === '999') usdEl.value = '120';
+        else {
+          const m = parseInt(v, 10) || 1;
+          usdEl.value = String(m * 5);
+        }
+      });
+
       document.getElementById('formSaas').addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const planChoice = document.getElementById('saasMonths').value;
+        const isTrialChoice = planChoice === 'trial30' || planChoice === 'trial7';
         const payload = {
-          action: planChoice === 'trial7' ? 'approve_trial' : 'activate',
+          action: isTrialChoice ? 'approve_trial' : 'activate',
           domain: normSaasDom(document.getElementById('saasDomain').value),
           productCode: document.getElementById('saasProd').value,
-          durationMonths: planChoice === 'trial7' ? 1 : planChoice,
+          durationMonths: isTrialChoice ? 1 : planChoice,
           anyCloud: document.getElementById('saasAnyCloud').checked,
           clientName: document.getElementById('saasClient').value.trim(),
           branches: Number(document.getElementById('saasBranches').value || 50),
@@ -1868,7 +2007,7 @@
           notes: document.getElementById('saasNotes').value.trim(),
         };
         dlgSaas.close();
-        await doSaasAction(payload, planChoice !== 'trial7');
+        await doSaasAction(payload, !isTrialChoice);
       });
 
       document.getElementById('saasProdFilter').addEventListener('change', refreshAll);

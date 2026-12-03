@@ -580,6 +580,30 @@ export async function initSchema() {
   await query(`ALTER TABLE saas_domains ADD COLUMN IF NOT EXISTS ping_count int DEFAULT 0`).catch(() => {});
   await query(`ALTER TABLE saas_domains ADD COLUMN IF NOT EXISTS client_app text DEFAULT ''`).catch(() => {});
 
+  // --- Per-IP 30-Day Web Trial Ledger (Strict 1 Trial per IP per Software + Live Geo Telemetry) ---
+  await query(`
+    CREATE TABLE IF NOT EXISTS saas_ip_trials (
+      id serial PRIMARY KEY,
+      ip_address text NOT NULL,
+      product_code text NOT NULL DEFAULT 'PHM',
+      domain text NOT NULL DEFAULT '',
+      client_name text NOT NULL DEFAULT '',
+      country text DEFAULT 'PK',
+      region text DEFAULT '',
+      city text DEFAULT '',
+      status text NOT NULL DEFAULT 'trial',
+      trial_started_at timestamptz DEFAULT now(),
+      expires_at timestamptz NOT NULL,
+      last_seen_at timestamptz DEFAULT now(),
+      ping_count int DEFAULT 1,
+      user_agent text DEFAULT '',
+      notes text DEFAULT '',
+      UNIQUE(ip_address, product_code)
+    )
+  `);
+  await query(`CREATE INDEX IF NOT EXISTS idx_saas_ip_trials_status ON saas_ip_trials (status, expires_at DESC)`).catch(() => {});
+  await query(`CREATE INDEX IF NOT EXISTS idx_saas_ip_trials_seen ON saas_ip_trials (last_seen_at DESC)`).catch(() => {});
+
   await initDesktopLicensingSchema(query);
   console.log('✅ Master Schema Initialized: Pharmigo Multi-Tenant SaaS, Restaurant, School, Shoppigo & MBA Desktop Licensing Active');
 }
