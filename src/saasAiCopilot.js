@@ -191,18 +191,278 @@ function detectNewsIntent(prompt) {
   return { domain, queryText: isTopicSearch ? prompt : '' };
 }
 
+function stripActingBracketsOnly(text) {
+  return String(text || '')
+    .replace(/^\s*(?:\[[^\]]{1,60}\]\s*)+/g, '')
+    .replace(/\[[^\]]{1,60}\]\s*/g, ' ')
+    .replace(/<[a-z\- ]{2,20}>\s*/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
+function stripStageTags(text) {
+  return stripActingBracketsOnly(text)
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/[*#_~>]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function inferMoodAndTone(replyText) {
-  const low = String(replyText || '').toLowerCase();
+  const raw = String(replyText || '');
+  const brackets = [...raw.matchAll(/\[([^\]]{1,50})\]/g)].map((m) => m[1].toLowerCase());
+  const bracketStr = brackets.join(' ');
+
+  if (/(excited|bright|cheer)/.test(bracketStr)) return { mood: 'excited', emotionHint: 'excited', styleCue: 'bright, warm and excited' };
+  if (/(delighted|warm|laugh|chuckle|smiling)/.test(bracketStr)) return { mood: 'happy', emotionHint: 'delighted', styleCue: 'warm, delighted and conversational' };
+  if (/(soft|sigh|whisper|gentle|sad)/.test(bracketStr)) return { mood: 'careful', emotionHint: 'soft', styleCue: 'soft, gentle and reassuring' };
+  if (/(urgent|firm|warning)/.test(bracketStr)) return { mood: 'careful', emotionHint: 'urgent', styleCue: 'firm, clear and urgent' };
+
+  const low = stripStageTags(raw).toLowerCase();
   if (/(warning|alert|error|expired|shortage|due|arrears|low stock|urgent|خبردار|ختم)/.test(low)) {
-    return { mood: 'careful', emotionHint: 'soft' };
+    return { mood: 'careful', emotionHint: 'soft', styleCue: 'soft, gentle and reassuring' };
   }
   if (/(congrat|success|added|updated|saved|great|excellent|kamyab|مبارک|محفوظ)/.test(low)) {
-    return { mood: 'happy', emotionHint: 'delighted' };
+    return { mood: 'happy', emotionHint: 'delighted', styleCue: 'warm, delighted and conversational' };
   }
   if (/(headline|breaking|live|news|taza|خبریں)/.test(low)) {
-    return { mood: 'curious', emotionHint: 'warm' };
+    return { mood: 'curious', emotionHint: 'warm', styleCue: 'clear, engaging news anchor warmth' };
   }
-  return { mood: 'warm', emotionHint: 'warm' };
+  return { mood: 'warm', emotionHint: 'warm', styleCue: 'warm, natural and conversational' };
+}
+
+function detectSpeechScript(text) {
+  const s = stripActingBracketsOnly(text).trim();
+  if (!s) return 'english';
+  if (/[\u067c\u0681\u0685\u0689\u0693\u0696\u069a\u06ab\u06bc\u06cd\u06d0]/.test(s)) return 'pashto';
+  if (/[\u0600-\u06FF]/.test(s)) return 'urdu_script';
+  if (/(?:^|[\s,\-])(?:assalam|salam|wa\s*alaikum|kya|hai|hain|hoon|hu|karo|kar|aap|ap|main|acha|theek|batao|sunao|dekho|shukriya|huzoor|madad)(?:$|[\s,\-.!?])/i.test(s)) {
+    return 'roman_urdu';
+  }
+  return 'english';
+}
+
+function pcm16ToWavBuffer(pcmBuffer, sampleRate = 24000, channels = 1) {
+  const dataSize = pcmBuffer.length;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * channels * 2, 28);
+  header.writeUInt16LE(channels * 2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(dataSize, 40);
+  return Buffer.concat([header, pcmBuffer]);
+}
+
+function isMalePersona(persona) {
+  const p = String(persona || 'female').trim().toLowerCase();
+  return p === 'male' || p === 'apex' || p === 'jarvis' || p === 'male_apex';
+}
+
+async function synthesizeGeminiAudio({ text, apiKey, persona = 'female', styleCue = 'warm, natural and conversational' }) {
+  const key = String(apiKey || '').trim();
+  if (!key) return null;
+  const isMale = isMalePersona(persona);
+  const voiceName = isMale ? 'Charon' : 'Aoede';
+
+  // Convert [warm, ...] stage tags into clean spoken text + inline tags for Gemini TTS
+  const spoken = String(text || '')
+    .replace(/\[([^\]]{1,40})\]/g, (_, inner) => {
+      const low = inner.toLowerCase().trim();
+      if (/(laugh|chuckle|sigh|gasp|short pause)/.test(low)) return `<${low}>`;
+      return '';
+    })
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/[*#_~`>]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 750);
+  if (!spoken) return null;
+
+  // 1. Official Gemini 3.8 TTS Interactions API (returns WAV directly)
+  for (const mdl of ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts']) {
+    try {
+      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+        method: 'POST',
+        headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: mdl,
+          input: [{
+            type: 'user_input',
+            content: [{
+              type: 'text',
+              text: spoken,
+              annotations: [{ type: 'speech_metadata', style: styleCue }],
+            }],
+          }],
+          response_format: { type: 'audio', mime_type: 'audio/wav' },
+          generation_config: { speech_config: [{ voice: voiceName }] },
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        let b64 = data?.output_audio?.data || '';
+        if (!b64 && Array.isArray(data?.steps)) {
+          for (const st of data.steps) {
+            if (Array.isArray(st?.content)) {
+              const aud = st.content.find((c) => c?.type === 'audio' && c?.data);
+              if (aud) b64 = aud.data;
+            }
+          }
+        }
+        if (b64 && b64.length > 200) {
+          return { ok: true, provider: mdl, voice: voiceName, format: 'audio/wav', audio: b64 };
+        }
+      }
+    } catch {
+      /* try fallback model */
+    }
+  }
+
+  // 2. Gemini 2.5 Preview TTS via generateContent (PCM16 -> WAV)
+  try {
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(key)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: `Speak naturally in ${styleCue} tone: ${spoken}` }] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: { prebuiltVoiceConfig: { voiceName: isMale ? 'Charon' : 'Kore' } },
+            },
+          },
+        }),
+      }
+    );
+    if (resp.ok) {
+      const data = await resp.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      for (const p of parts) {
+        const b64 = p?.inlineData?.data;
+        if (b64) {
+          const raw = Buffer.from(b64, 'base64');
+          const isWav = raw.length > 12 && raw.toString('ascii', 0, 4) === 'RIFF';
+          const wavBuf = isWav ? raw : pcm16ToWavBuffer(raw, 24000, 1);
+          return {
+            ok: true,
+            provider: 'gemini-2.5-flash-preview-tts',
+            voice: isMale ? 'Charon' : 'Kore',
+            format: 'audio/wav',
+            audio: wavBuf.toString('base64'),
+          };
+        }
+      }
+    }
+  } catch {
+    /* fall through to Edge Neural */
+  }
+  return null;
+}
+
+async function synthesizeEdgeNeuralAudio({ text, persona = 'female', emotionHint = 'warm' }) {
+  const { MsEdgeTTS, OUTPUT_FORMAT, ProsodyOptions } = await import('msedge-tts');
+  const script = detectSpeechScript(text);
+  const clean = stripStageTags(text)
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/\u061f/g, '?')
+    .replace(/؟/g, '?')
+    .replace(/\u06d4/g, '.')
+    .replace(/۔/g, '.')
+    .slice(0, 800)
+    .trim();
+  if (!clean) return null;
+
+  const isMale = isMalePersona(persona);
+  const voicePool =
+    script === 'urdu_script'
+      ? isMale
+        ? ['ur-PK-AsadNeural', 'ur-IN-SalmanNeural']
+        : ['ur-PK-UzmaNeural', 'ur-IN-GulNeural']
+      : script === 'roman_urdu'
+        ? isMale
+          ? ['hi-IN-MadhurNeural', 'en-US-AndrewMultilingualNeural']
+          : ['hi-IN-SwaraNeural', 'en-US-AvaMultilingualNeural']
+        : isMale
+          ? ['en-US-AndrewMultilingualNeural', 'en-US-GuyNeural']
+          : ['en-US-AvaMultilingualNeural', 'en-US-JennyNeural'];
+
+  const opts = new ProsodyOptions();
+  if (emotionHint === 'excited' || emotionHint === 'delighted') {
+    opts.rate = 1.05;
+    opts.pitch = '+3Hz';
+  } else if (emotionHint === 'soft' || emotionHint === 'careful') {
+    opts.rate = 0.94;
+    opts.pitch = '-2Hz';
+  } else {
+    opts.rate = 1.0;
+  }
+
+  for (const vc of voicePool) {
+    const tts = new MsEdgeTTS();
+    try {
+      await tts.setMetadata(vc, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+      const { audioStream } = tts.toStream(clean, opts);
+      const chunks = [];
+      for await (const ch of audioStream) chunks.push(ch);
+      const buf = Buffer.concat(chunks);
+      if (buf.length > 200) {
+        return { ok: true, provider: 'edge-neural', voice: vc, format: 'audio/mp3', audio: buf.toString('base64') };
+      }
+    } catch {
+      /* try next candidate voice */
+    } finally {
+      try { if (typeof tts.close === 'function') tts.close(); } catch {}
+    }
+  }
+  return null;
+}
+
+export async function synthesizeSaasSpeech({ text, persona = 'female', emotionHint = 'warm', styleCue = 'warm, natural', geminiKey = '', openaiKey = '' }) {
+  // 1. Try Gemini Expressive Neural TTS first (true human emotional voice in Urdu/Roman Urdu/English)
+  if (geminiKey) {
+    const gemOut = await synthesizeGeminiAudio({ text, apiKey: geminiKey, persona, styleCue });
+    if (gemOut) return gemOut;
+  }
+  // 2. Try Free Microsoft Edge Neural Voices (Male Asad/Madhur/Andrew, Female Uzma/Swara/Ava)
+  try {
+    const edgeOut = await synthesizeEdgeNeuralAudio({ text, persona, emotionHint });
+    if (edgeOut) return edgeOut;
+  } catch {
+    /* fallback below */
+  }
+  // 3. Optional OpenAI Neural TTS
+  if (openaiKey) {
+    try {
+      const isMale = isMalePersona(persona);
+      const voice = isMale ? 'onyx' : 'nova';
+      const resp = await fetch('https://api.openai.com/v1/audio/speech', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${openaiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'tts-1', voice, input: stripStageTags(text).slice(0, 750) }),
+      });
+      if (resp.ok) {
+        const ab = Buffer.from(await resp.arrayBuffer());
+        if (ab.length > 200) {
+          return { ok: true, provider: 'openai-tts', voice, format: 'audio/mp3', audio: ab.toString('base64') };
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return { ok: false, error: 'Neural TTS unavailable; browser fallback suggested.' };
 }
 
 async function callCloudLLM({ provider, apiKey, model, systemPrompt, history, userPrompt }) {
@@ -434,6 +694,7 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
         voiceEnabled: Boolean(row.preferences?.voiceEnabled),
         newsRegion: row.preferences?.newsRegion || 'PK',
         personaTone: row.preferences?.personaTone || 'warm',
+        agentPersona: row.preferences?.agentPersona || 'female',
       },
     };
   }
@@ -638,18 +899,26 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
         shopigo: 'Shopigo Retail, POS, Wholesale & Distribution ERP (Inventory, Invoices, Khatabook, Van Trips, Order Bookers)',
       };
 
-      const sysPrompt = `You are the MBA SoftHub AI Copilot embedded inside ${portalRoleMap[product] || product}.
+      const agentPersona = isMalePersona(body.agentPersona || row.preferences?.agentPersona || 'female')
+        ? 'male'
+        : 'female';
+      const personaIdentity =
+        agentPersona === 'male'
+          ? 'APEX (Confident, warm, courteous Male Executive Assistant — Urdu/Roman-Urdu/English)'
+          : 'MIRA (Warm, empathetic, natural Female Neural Assistant — Urdu/Roman-Urdu/English)';
+
+      const sysPrompt = `You are ${personaIdentity}, embedded inside ${portalRoleMap[product] || product}.
 Tenant Portal: ${tenantId} | Current User Role: ${userRole} | Persona Tone: ${row.preferences?.personaTone || 'warm'}
 LIVE PORTAL TELEMETRY (use exact figures cleanly when asked about business/school/pharmacy/restaurant numbers):
 ${JSON.stringify(liveContext, null, 2).slice(0, 3200)}
 ${newsBlock}
 
 INSTRUCTIONS & CAPABILITIES:
-1. Reply in the EXACT language & script of the user: English, Roman Urdu (Hinglish), Urdu Arabic script (اردو), Arabic, or Pashto.
-2. Be warm, empathetic, professional, and crisp (easy to listen to if spoken aloud). Start with the key answer immediately.
-3. For live news / gold-dollar rates / world affairs: rely strictly on the VERIFIED LIVE NEWS SOURCES above; summarize clearly with sources. Never fabricate unverified facts.
-4. For ERP data entry or edits (adding student, fee update, adding medicine, menu dish update, expense entry): tell the user cleanly what exact record can be added or edited, OR guide them with the exact command syntax/tab if they want an immediate write. Never falsely claim database writes unless confirmed.
-5. Keep responses concise (under ~220 words unless user asks for a detailed report).`;
+1. Reply in the EXACT language & script of the user: English, Roman Urdu (Hinglish), Urdu Arabic script (اردو), Arabic, or Pashto. Write naturally the way a warm human speaks (never stiff or robotic).
+2. Prefix ONLY the opening with one subtle emotional stage direction in square brackets from: [warm, delighted], [bright, excited], [soft and slow], [warm], [reassuring]. Keep the tag in English while your message matches the user's language.
+3. For live news / gold-dollar rates / world affairs: rely strictly on the VERIFIED LIVE NEWS SOURCES above; summarize cleanly with sources.
+4. For ERP data entry or edits: guide clearly with exact values or confirm before saving. Never claim writes succeeded unless confirmed.
+5. Keep replies concise and natural (2-5 crisp sentences unless user asks for a detailed report).`;
 
       const llmOut = await callCloudLLM({
         provider: prov,
@@ -661,16 +930,19 @@ INSTRUCTIONS & CAPABILITIES:
       });
 
       const moodInfo = inferMoodAndTone(llmOut.text);
+      const cleanReply = stripActingBracketsOnly(llmOut.text) || llmOut.text;
       res.json({
         ok: true,
         mode: 'cloud_llm',
         provider: llmOut.providerUsed,
         model: llmOut.modelUsed,
+        persona: agentPersona,
         mood: moodInfo.mood,
         emotionHint: moodInfo.emotionHint,
         newsItems,
         needsKey: false,
-        reply: llmOut.text,
+        speechText: llmOut.text,
+        reply: cleanReply,
       });
     } catch (err) {
       res.status(200).json({
@@ -681,6 +953,41 @@ INSTRUCTIONS & CAPABILITIES:
         emotionHint: 'soft',
         reply: `⚠️ Cloud AI error: ${err.message}. Apni **🔑 AI Keys** settings check karein ya free Gemini/Groq key verify karein.`,
       });
+    }
+  });
+
+  // 6. POST /api/ai/tts — Expressive Male/Female Neural Speech (Gemini Expressive TTS -> Edge Neural -> OpenAI)
+  app.post('/api/ai/tts', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const text = String(body.text || '').trim();
+      if (!text) return res.status(400).json({ ok: false, error: 'Text is required for speech synthesis' });
+
+      const product = normProduct(body.product || req.query?.product);
+      const tenantId = resolveTen(req, product);
+      const row = await readTenantSettings(tenantId, product);
+      const persona = String(body.persona || row.preferences?.agentPersona || 'female').trim().toLowerCase();
+      const moodInfo = inferMoodAndTone(text);
+      const emotionHint = String(body.emotion || moodInfo.emotionHint || 'warm').trim().toLowerCase();
+
+      const geminiKey = String(row.api_keys?.gemini || process.env.GEMINI_API_KEY || '').trim();
+      const openaiKey = String(row.api_keys?.openai || process.env.OPENAI_API_KEY || '').trim();
+
+      const out = await synthesizeSaasSpeech({
+        text,
+        persona,
+        emotionHint,
+        styleCue: moodInfo.styleCue,
+        geminiKey,
+        openaiKey,
+      });
+
+      if (!out.ok) {
+        return res.status(200).json({ ok: false, fallback: 'browser', error: out.error });
+      }
+      res.json(out);
+    } catch (err) {
+      res.status(200).json({ ok: false, fallback: 'browser', error: err.message });
     }
   });
 }
