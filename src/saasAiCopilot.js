@@ -615,9 +615,12 @@ async function callCloudLLM({ provider, apiKey, model, systemPrompt, history, us
     : [];
 
   if (prov === 'gemini') {
-    const modelsToTry = [...new Set([chosenModel, 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'])].filter(
-      (m) => m && !/^gemini-2\.0/i.test(m)
-    );
+    const modelsToTry = [...new Set([
+      chosenModel === 'gemini-2.5-flash' ? 'gemini-3.5-flash-lite' : chosenModel,
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-2.5-flash-lite',
+    ])].filter((m) => m && !/^gemini-2\.0/i.test(m));
     const errors = [];
     for (const mdl of modelsToTry) {
       const contents = [
@@ -628,21 +631,30 @@ async function callCloudLLM({ provider, apiKey, model, systemPrompt, history, us
         { role: 'user', parts: [{ text: userPrompt }] },
       ];
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent?key=${encodeURIComponent(key)}`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents,
-          generationConfig: { temperature: 0.45, maxOutputTokens: 900 },
-        }),
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        if (text.trim()) return { text: text.trim(), modelUsed: mdl, providerUsed: 'gemini' };
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 6500);
+      try {
+        const resp = await fetch(url, {
+          method: 'POST',
+          signal: ctrl.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents,
+            generationConfig: { temperature: 0.45, maxOutputTokens: 900 },
+          }),
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          if (text.trim()) return { text: text.trim(), modelUsed: mdl, providerUsed: 'gemini' };
+        }
+        errors.push(`${mdl} HTTP ${resp.status}: ${(await resp.text()).slice(0, 140)}`);
+      } catch (e) {
+        errors.push(`${mdl}: ${e?.message || 'timeout'}`);
+      } finally {
+        clearTimeout(timer);
       }
-      errors.push(`${mdl} HTTP ${resp.status}: ${(await resp.text()).slice(0, 140)}`);
     }
     throw new Error(`Gemini error (${errors[0] || 'failed'})`);
   }
@@ -694,29 +706,38 @@ async function callCloudLLM({ provider, apiKey, model, systemPrompt, history, us
 
   let lastProvErr = `${prov.toUpperCase()} request failed`;
   for (const mdl of modelsToTry) {
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model: mdl,
-        temperature: 0.45,
-        max_tokens: 900,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          ...trimmedHistory,
-          { role: 'user', content: userPrompt },
-        ],
-      }),
-    });
-    if (resp.ok) {
-      const data = await resp.json();
-      const msgObj = data?.choices?.[0]?.message || {};
-      const text = String(msgObj.content || '').trim();
-      if (text) return { text, modelUsed: mdl, providerUsed: prov };
-      lastProvErr = `Empty response from ${prov} (${mdl})`;
-      continue;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        signal: ctrl.signal,
+        headers,
+        body: JSON.stringify({
+          model: mdl,
+          temperature: 0.45,
+          max_tokens: 900,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            ...trimmedHistory,
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        const msgObj = data?.choices?.[0]?.message || {};
+        const text = String(msgObj.content || '').trim();
+        if (text) return { text, modelUsed: mdl, providerUsed: prov };
+        lastProvErr = `Empty response from ${prov} (${mdl})`;
+        continue;
+      }
+      lastProvErr = `${prov.toUpperCase()} HTTP ${resp.status}: ${(await resp.text()).slice(0, 180)}`;
+    } catch (e) {
+      lastProvErr = `${prov.toUpperCase()} (${mdl}): ${e?.message || 'timeout'}`;
+    } finally {
+      clearTimeout(timer);
     }
-    lastProvErr = `${prov.toUpperCase()} HTTP ${resp.status}: ${(await resp.text()).slice(0, 180)}`;
   }
   throw new Error(lastProvErr);
 }
