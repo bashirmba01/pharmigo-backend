@@ -2454,25 +2454,39 @@ app.post('/api/school/sync-batch', async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 app.get('/api/shopigo/sync', async (req, res) => {
   try {
-    const tenantId = req.query.tenant_id || 'default_shop';
-    const [productsRes, customersRes, salesRes, settingsRes] = await Promise.all([
-      query(`SELECT * FROM shopigo_products WHERE tenant_id = $1 AND is_active = true ORDER BY name ASC LIMIT 1000`, [tenantId]),
-      query(`SELECT * FROM shopigo_customers WHERE tenant_id = $1 ORDER BY name ASC LIMIT 500`, [tenantId]),
-      query(`SELECT * FROM shopigo_sales WHERE tenant_id = $1 ORDER BY id DESC LIMIT 200`, [tenantId]),
-      query(`SELECT * FROM shopigo_settings WHERE tenant_id = $1`, [tenantId]),
+    const tenantId = req.query.tenant_id || req.headers['x-tenant-domain'] || 'shopigo.pages.dev';
+    const [productsRes, customersRes, salesRes, settingsRes, storeRes] = await Promise.all([
+      query(`SELECT * FROM shopigo_products WHERE tenant_id = $1 AND is_active = true ORDER BY name ASC LIMIT 1000`, [tenantId]).catch(() => ({ rows: [] })),
+      query(`SELECT * FROM shopigo_customers WHERE tenant_id = $1 ORDER BY name ASC LIMIT 500`, [tenantId]).catch(() => ({ rows: [] })),
+      query(`SELECT * FROM shopigo_sales WHERE tenant_id = $1 ORDER BY id DESC LIMIT 200`, [tenantId]).catch(() => ({ rows: [] })),
+      query(`SELECT * FROM shopigo_settings WHERE tenant_id = $1`, [tenantId]).catch(() => ({ rows: [] })),
+      query(`SELECT table_key, data, updated_at FROM shopigo_sync_store WHERE tenant_id = $1`, [tenantId]).catch(() => ({ rows: [] })),
     ]);
+
+    const tables = {};
+    let latestUpdate = null;
+    for (const row of storeRes.rows || []) {
+      tables[row.table_key] = row.data;
+      if (!latestUpdate || (row.updated_at && new Date(row.updated_at) > new Date(latestUpdate))) {
+        latestUpdate = row.updated_at;
+      }
+    }
 
     res.json({
       ok: true,
       tenantId,
       server_time: new Date().toISOString(),
-      products: productsRes.rows,
-      customers: customersRes.rows,
-      sales: salesRes.rows,
-      settings: settingsRes.rows.reduce((acc, row) => {
-        acc[row.key] = row.value;
-        return acc;
-      }, {}),
+      updated_at: latestUpdate,
+      tables,
+      products: Array.isArray(tables.products) ? tables.products : productsRes.rows,
+      customers: Array.isArray(tables.customers) ? tables.customers : customersRes.rows,
+      sales: Array.isArray(tables.sales_cache) ? tables.sales_cache : salesRes.rows,
+      settings: (tables.settings && typeof tables.settings === 'object' && !Array.isArray(tables.settings))
+        ? tables.settings
+        : settingsRes.rows.reduce((acc, row) => {
+            acc[row.key] = row.value;
+            return acc;
+          }, {}),
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2481,9 +2495,26 @@ app.get('/api/shopigo/sync', async (req, res) => {
 
 app.post('/api/shopigo/sync-batch', async (req, res) => {
   try {
-    const { tenant_id = 'default_shop', sales = [], products = [] } = req.body;
+    const { tenant_id = 'shopigo.pages.dev', sales = [], products = [], tables = null } = req.body || {};
+    const tenantId = req.headers['x-tenant-domain'] || tenant_id || 'shopigo.pages.dev';
     let savedSales = 0;
     let savedProducts = 0;
+    let savedTables = 0;
+
+    if (tables && typeof tables === 'object') {
+      for (const [tblKey, tblData] of Object.entries(tables)) {
+        if (!tblKey || tblData === undefined) continue;
+        await query(
+          `INSERT INTO shopigo_sync_store (tenant_id, table_key, data, updated_at)
+           VALUES ($1, $2, $3::jsonb, now())
+           ON CONFLICT (tenant_id, table_key) DO UPDATE SET
+             data = EXCLUDED.data,
+             updated_at = now()`,
+          [tenantId, String(tblKey).slice(0, 64), JSON.stringify(tblData)]
+        );
+        savedTables++;
+      }
+    }
 
     for (const s of sales) {
       const clientUuid = s.client_uuid || s.clientUuid || s.id;
@@ -2530,7 +2561,7 @@ app.post('/api/shopigo/sync-batch', async (req, res) => {
       savedProducts++;
     }
 
-    res.json({ ok: true, synced: { sales: savedSales, products: savedProducts } });
+    res.json({ ok: true, tenantId, synced: { sales: savedSales, products: savedProducts, tables: savedTables } });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

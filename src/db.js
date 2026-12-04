@@ -564,6 +564,18 @@ export async function initSchema() {
     )
   `);
 
+  // --- Shopigo Multi-Tenant Cloud Synchronization Store (All-in-One Commercial ERP) ---
+  await query(`
+    CREATE TABLE IF NOT EXISTS shopigo_sync_store (
+      id serial PRIMARY KEY,
+      tenant_id text NOT NULL DEFAULT 'shopigo.pages.dev',
+      table_key text NOT NULL,
+      data jsonb,
+      updated_at timestamptz DEFAULT now(),
+      UNIQUE(tenant_id, table_key)
+    )
+  `);
+
   // --- Cloud SaaS Domain Registry & Subscription Control Table ---
   await query(`
     CREATE TABLE IF NOT EXISTS saas_domains (
