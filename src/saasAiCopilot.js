@@ -1175,8 +1175,8 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
   - Add pharmacy expense: {"type":"add_expense","amount":500,"note":"..."}`
             : product === 'restaurant'
               ? `UI & DATABASE ACTIONS (emit <action>{JSON}</action> at the very end — NEVER ask for optional cost or urdu name!):
-  - Navigate to tab: {"type":"navigate","tab":"dashboard|pos|kitchen|tables|rooms|menu|inventory|expenses|staff|riders|reports|settings"}
-  - Add menu dish: {"type":"add_dish","name":"...","price":450,"category":"Fast Food|Desi|BBQ|Drinks|Desserts"}
+  - Navigate to tab: {"type":"navigate","tab":"dashboard|pos|kitchen|tables|hotel|inventory|banquet|staff|expenses|waiter|rider|settings"}
+  - Add menu dish: {"type":"add_dish","name":"...","price":450,"category":"bbq|karahi|fastfood|beverages|chinese|desserts|deals","station":"kitchen|bbq|fastfood|bar|bakery"}
   - Update dish price: {"type":"update_dish","name":"...","price":500}
   - Delete dish: {"type":"delete_dish","name":"..."}
   - Add expense: {"type":"add_expense","amount":500,"note":"..."}`

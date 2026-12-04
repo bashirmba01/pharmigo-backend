@@ -2017,17 +2017,26 @@ app.post('/api/lan-sync/reset', (req, res) => {
 // ─────────────────────────────────────────────────────────────
 app.get('/api/restaurant/sync', async (req, res) => {
   try {
-    const tenantId = resolveTenantId(req, 'restaurant.mbasofthub.com');
-    const [ordersRes, menuRes, tablesRes, settingsRes] = await Promise.all([
-      query(`SELECT * FROM restaurant_orders WHERE tenant_id = $1 ORDER BY id DESC LIMIT 500`, [tenantId]),
-      query(`SELECT * FROM restaurant_menu_items WHERE tenant_id = $1 AND is_available = true ORDER BY name ASC`, [tenantId]),
-      query(`SELECT * FROM restaurant_tables WHERE tenant_id = $1 ORDER BY table_number ASC`, [tenantId]),
-      query(`SELECT * FROM restaurant_settings WHERE tenant_id = $1`, [tenantId]),
+    const tenantId = normalizeTenant(req.query?.tenant || req.query?.tenant_id || req.query?.domain || req.headers['x-tenant-id'] || resolveTenantId(req, 'restaurant.mbasofthub.com'));
+    const [ordersRes, menuRes, tablesRes, settingsRes, storeRes] = await Promise.all([
+      query(`SELECT * FROM restaurant_orders WHERE tenant_id = $1 ORDER BY id DESC LIMIT 500`, [tenantId]).catch(() => ({ rows: [] })),
+      query(`SELECT * FROM restaurant_menu_items WHERE tenant_id = $1 AND is_available = true ORDER BY name ASC`, [tenantId]).catch(() => ({ rows: [] })),
+      query(`SELECT * FROM restaurant_tables WHERE tenant_id = $1 ORDER BY table_number ASC`, [tenantId]).catch(() => ({ rows: [] })),
+      query(`SELECT * FROM restaurant_settings WHERE tenant_id = $1`, [tenantId]).catch(() => ({ rows: [] })),
+      query(`SELECT table_key, data, updated_at FROM restaurant_sync_store WHERE tenant_id = $1`, [tenantId]).catch(() => ({ rows: [] })),
     ]);
+
+    const data = {};
+    for (const row of storeRes.rows || []) {
+      if (row.table_key && row.data !== undefined) {
+        data[row.table_key] = row.data;
+      }
+    }
 
     res.json({
       ok: true,
       tenantId,
+      data,
       orders: ordersRes.rows.map(o => ({
         id: o.order_id,
         orderNumber: o.order_number,
@@ -2093,6 +2102,104 @@ app.get('/api/restaurant/sync', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/restaurant/update', async (req, res) => {
+  try {
+    const rawTenant = req.query?.tenant || req.query?.tenant_id || req.query?.domain || req.headers['x-tenant-id'] || req.body?.tenant_id || 'restaurant.mbasofthub.com';
+    const tenantId = normalizeTenant(rawTenant);
+    const { table, data, tables } = req.body || {};
+
+    const entries = [];
+    if (tables && typeof tables === 'object') {
+      for (const [k, v] of Object.entries(tables)) {
+        entries.push([k, v]);
+      }
+    } else if (table) {
+      entries.push([table, data]);
+    } else {
+      return res.status(400).json({ ok: false, error: 'table or tables object is required' });
+    }
+
+    for (const [tblKey, tblVal] of entries) {
+      if (tblVal === null) {
+        await query(`DELETE FROM restaurant_sync_store WHERE tenant_id = $1 AND table_key = $2`, [tenantId, tblKey]);
+      } else {
+        await query(
+          `INSERT INTO restaurant_sync_store (tenant_id, table_key, data, updated_at)
+           VALUES ($1, $2, $3::jsonb, now())
+           ON CONFLICT (tenant_id, table_key) DO UPDATE SET
+             data = EXCLUDED.data,
+             updated_at = now()`,
+          [tenantId, tblKey, JSON.stringify(tblVal)]
+        );
+      }
+    }
+
+    res.json({ ok: true, tenantId, updatedTables: entries.map(([k]) => k) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/restaurant/public-menu', async (req, res) => {
+  try {
+    const rawTenant = req.query?.tenant || req.query?.tenant_id || req.query?.domain || 'restaurant.mbasofthub.com';
+    const tenantId = normalizeTenant(rawTenant);
+    const storeRows = await query(
+      `SELECT table_key, data FROM restaurant_sync_store WHERE tenant_id = $1 AND table_key IN ('menu_items', 'categories', 'tables', 'settings')`,
+      [tenantId]
+    ).catch(() => ({ rows: [] }));
+    const data = {};
+    for (const row of storeRows.rows || []) {
+      data[row.table_key] = row.data;
+    }
+    res.json({
+      ok: true,
+      tenantId,
+      menu_items: Array.isArray(data.menu_items) ? data.menu_items : [],
+      categories: Array.isArray(data.categories) ? data.categories : [],
+      tables: Array.isArray(data.tables) ? data.tables : [],
+      settings: data.settings || {},
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/restaurant/qr-order', async (req, res) => {
+  try {
+    const rawTenant = req.query?.tenant || req.query?.tenant_id || req.body?.tenant_id || 'restaurant.mbasofthub.com';
+    const tenantId = normalizeTenant(rawTenant);
+    const o = req.body || {};
+    if (!o.items || !Array.isArray(o.items) || o.items.length === 0) {
+      return res.status(400).json({ ok: false, error: 'Order items required' });
+    }
+    const orderId = o.id || `qr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const orderNumber = o.orderNumber || `QR-${Date.now().toString().slice(-4)}`;
+    const kotNumber = Number(o.kotNumber) || Math.floor(200 + Math.random() * 700);
+    const now = new Date().toISOString();
+
+    await query(`
+      INSERT INTO restaurant_orders (
+        tenant_id, order_id, order_number, kot_number, order_type, table_id, table_number,
+        customer_name, customer_phone, waiter_id, waiter_name, items,
+        subtotal, discount, tax_amount, service_charges, delivery_fee, total_amount,
+        payment_method, payment_status, status, timestamp
+      )
+      VALUES ($1,$2,$3,$4,'dine_in',$5,$6,$7,$8,'QR-GUEST','QR Table Guest',$9::jsonb,$10,0,$11,$12,0,$13,'cash','pending','counter_review',$14)
+      ON CONFLICT (order_id) DO NOTHING
+    `, [
+      tenantId, orderId, orderNumber, kotNumber,
+      o.tableId || null, o.tableNumber || 'QR', o.customerName || 'QR Table Guest', o.customerPhone || null,
+      JSON.stringify(o.items), Number(o.subtotal) || 0, Number(o.taxAmount) || 0,
+      Number(o.serviceCharges) || 0, Number(o.totalAmount) || 0, now
+    ]);
+
+    res.json({ ok: true, tenantId, orderId, orderNumber, kotNumber });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
   }
 });
 

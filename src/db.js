@@ -552,6 +552,18 @@ export async function initSchema() {
     )
   `);
 
+  // --- Restaurant & Hotel Cloud Synchronization Store (Multi-Tenant Isolated by Domain/Tenant) ---
+  await query(`
+    CREATE TABLE IF NOT EXISTS restaurant_sync_store (
+      id serial PRIMARY KEY,
+      tenant_id text NOT NULL DEFAULT 'restaurant.mbasofthub.com',
+      table_key text NOT NULL,
+      data jsonb,
+      updated_at timestamptz DEFAULT now(),
+      UNIQUE(tenant_id, table_key)
+    )
+  `);
+
   // --- Cloud SaaS Domain Registry & Subscription Control Table ---
   await query(`
     CREATE TABLE IF NOT EXISTS saas_domains (
