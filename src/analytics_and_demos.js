@@ -1,0 +1,757 @@
+import crypto from 'crypto';
+
+const VISITOR_GEO_CACHE = new Map();
+
+export function parseUserAgent(uaRaw = '') {
+  const ua = String(uaRaw || '');
+  const low = ua.toLowerCase();
+
+  let deviceType = 'Desktop';
+  if (/bot|crawl|spider|slurp|headless|lighthouse/i.test(low)) deviceType = 'Bot';
+  else if (/ipad|tablet|playbook|silk|(android(?!.*mobile))/i.test(low)) deviceType = 'Tablet';
+  else if (/mobi|iphone|ipod|android.*mobile|windows phone|blackberry/i.test(low)) deviceType = 'Mobile';
+
+  let os = 'Other';
+  if (/windows nt/i.test(ua)) os = 'Windows';
+  else if (/android/i.test(ua)) os = 'Android';
+  else if (/iphone|ipad|ipod/i.test(ua)) os = 'iOS';
+  else if (/mac os x|macintosh/i.test(ua)) os = 'macOS';
+  else if (/linux/i.test(ua)) os = 'Linux';
+
+  let browser = 'Other';
+  if (/edg\//i.test(ua)) browser = 'Edge';
+  else if (/opr\/|opera/i.test(ua)) browser = 'Opera';
+  else if (/chrome|crios/i.test(ua) && !/edg|opr/i.test(ua)) browser = 'Chrome';
+  else if (/firefox|fxios/i.test(ua)) browser = 'Firefox';
+  else if (/safari/i.test(ua) && !/chrome|crios/i.test(ua)) browser = 'Safari';
+
+  return { deviceType, os, browser };
+}
+
+function isPublicIpAddr(ip) {
+  if (!ip) return false;
+  if (ip === '::1' || ip === '127.0.0.1' || ip === '0.0.0.0') return false;
+  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fe80:|fc00:|fd00:)/i.test(ip)) return false;
+  return true;
+}
+
+export async function resolveVisitorGeo(ipAddr, req) {
+  const hdrCountry = String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || '').trim().toUpperCase().slice(0, 8);
+  const hdrCity = String(req.headers['cf-ipcity'] || req.headers['x-vercel-ip-city'] || '').trim().slice(0, 64);
+  const hdrRegion = String(req.headers['cf-region'] || req.headers['x-vercel-ip-country-region'] || '').trim().slice(0, 64);
+  const hdrLat = Number(req.headers['cf-iplatitude'] || req.headers['x-vercel-ip-latitude']);
+  const hdrLon = Number(req.headers['cf-iplongitude'] || req.headers['x-vercel-ip-longitude']);
+  const hdrTz = String(req.headers['cf-timezone'] || req.headers['x-vercel-ip-timezone'] || '').trim().slice(0, 64);
+
+  if (hdrCity && hdrCountry && Number.isFinite(hdrLat) && Number.isFinite(hdrLon)) {
+    return { country: hdrCountry, region: hdrRegion, city: hdrCity, latitude: hdrLat, longitude: hdrLon, timezone: hdrTz, isp: '' };
+  }
+
+  const cached = ipAddr ? VISITOR_GEO_CACHE.get(ipAddr) : null;
+  if (cached && Date.now() - cached.ts < 24 * 3600 * 1000) {
+    return {
+      country: hdrCountry || cached.country || 'PK',
+      region: hdrRegion || cached.region || '',
+      city: hdrCity || cached.city || '',
+      latitude: Number.isFinite(hdrLat) ? hdrLat : cached.latitude,
+      longitude: Number.isFinite(hdrLon) ? hdrLon : cached.longitude,
+      timezone: hdrTz || cached.timezone || '',
+      isp: cached.isp || '',
+    };
+  }
+
+  let out = {
+    country: hdrCountry || 'PK',
+    region: hdrRegion || '',
+    city: hdrCity || '',
+    latitude: Number.isFinite(hdrLat) ? hdrLat : null,
+    longitude: Number.isFinite(hdrLon) ? hdrLon : null,
+    timezone: hdrTz || '',
+    isp: '',
+  };
+
+  if (isPublicIpAddr(ipAddr)) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1400);
+    try {
+      const geoRes = await fetch(`https://ipwho.is/${encodeURIComponent(ipAddr)}`, { signal: controller.signal });
+      if (geoRes.ok) {
+        const g = await geoRes.json();
+        if (g && g.success !== false) {
+          out = {
+            country: String(g.country_code || out.country || 'PK').toUpperCase().slice(0, 8),
+            region: String(g.region || out.region || '').slice(0, 64),
+            city: String(g.city || out.city || '').slice(0, 64),
+            latitude: Number.isFinite(Number(g.latitude)) ? Number(g.latitude) : out.latitude,
+            longitude: Number.isFinite(Number(g.longitude)) ? Number(g.longitude) : out.longitude,
+            timezone: String(g.timezone?.id || out.timezone || '').slice(0, 64),
+            isp: String(g.connection?.isp || g.connection?.org || '').slice(0, 96),
+          };
+        }
+      }
+    } catch {
+      // non-fatal Geo fallback
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (ipAddr) {
+    VISITOR_GEO_CACHE.set(ipAddr, { ...out, ts: Date.now() });
+  }
+  return out;
+}
+
+export async function initAnalyticsAndDemoSchema(query) {
+  await query(`
+    CREATE TABLE IF NOT EXISTS mba_site_visitors (
+      id serial PRIMARY KEY,
+      visitor_id text UNIQUE NOT NULL,
+      ip_address text DEFAULT '',
+      country text DEFAULT 'PK',
+      region text DEFAULT '',
+      city text DEFAULT '',
+      latitude double precision,
+      longitude double precision,
+      timezone text DEFAULT '',
+      isp text DEFAULT '',
+      device_type text DEFAULT 'Desktop',
+      browser text DEFAULT 'Other',
+      os text DEFAULT 'Other',
+      referrer text DEFAULT '',
+      landing_site text DEFAULT 'mbasofthub.com',
+      last_site text DEFAULT 'mbasofthub.com',
+      last_path text DEFAULT '/',
+      last_product text DEFAULT 'HUB',
+      page_views int DEFAULT 1,
+      session_seconds int DEFAULT 0,
+      first_seen_at timestamptz DEFAULT now(),
+      last_seen_at timestamptz DEFAULT now()
+    )
+  `);
+  await query(`CREATE INDEX IF NOT EXISTS idx_mba_visitors_seen ON mba_site_visitors (last_seen_at DESC)`).catch(() => {});
+  await query(`CREATE INDEX IF NOT EXISTS idx_mba_visitors_country ON mba_site_visitors (country)`).catch(() => {});
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS mba_visitor_events (
+      id serial PRIMARY KEY,
+      visitor_id text NOT NULL,
+      session_id text DEFAULT '',
+      site_host text NOT NULL DEFAULT 'mbasofthub.com',
+      page_path text DEFAULT '/',
+      product_code text DEFAULT 'HUB',
+      event_type text DEFAULT 'page_view',
+      ip_address text DEFAULT '',
+      country text DEFAULT 'PK',
+      region text DEFAULT '',
+      city text DEFAULT '',
+      device_type text DEFAULT 'Desktop',
+      browser text DEFAULT 'Other',
+      os text DEFAULT 'Other',
+      referrer text DEFAULT '',
+      viewport text DEFAULT '',
+      duration_sec int DEFAULT 0,
+      created_at timestamptz DEFAULT now()
+    )
+  `);
+  await query(`CREATE INDEX IF NOT EXISTS idx_mba_vevents_created ON mba_visitor_events (created_at DESC)`).catch(() => {});
+  await query(`CREATE INDEX IF NOT EXISTS idx_mba_vevents_site ON mba_visitor_events (site_host, created_at DESC)`).catch(() => {});
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS mba_demo_requests (
+      id serial PRIMARY KEY,
+      request_code text UNIQUE NOT NULL,
+      product_code text NOT NULL DEFAULT 'PHM',
+      owner_name text NOT NULL DEFAULT '',
+      shop_name text NOT NULL DEFAULT '',
+      shop_slug text NOT NULL DEFAULT '',
+      demo_domain text NOT NULL DEFAULT '',
+      demo_url text NOT NULL DEFAULT '',
+      phone text DEFAULT '',
+      email text DEFAULT '',
+      city text DEFAULT '',
+      country text DEFAULT 'PK',
+      plan_interest text DEFAULT '1-Month Free Trial',
+      notes text DEFAULT '',
+      ip_address text DEFAULT '',
+      trial_granted bool DEFAULT false,
+      trial_already_used bool DEFAULT false,
+      trial_expires_at timestamptz,
+      status text NOT NULL DEFAULT 'pending',
+      admin_notes text DEFAULT '',
+      created_at timestamptz DEFAULT now(),
+      updated_at timestamptz DEFAULT now()
+    )
+  `);
+  await query(`CREATE INDEX IF NOT EXISTS idx_mba_demo_requests_created ON mba_demo_requests (created_at DESC)`).catch(() => {});
+}
+
+function slugifyShopName(rawShop) {
+  const ascii = String(rawShop || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  if (ascii && ascii.length >= 3) return ascii;
+  const suffix = crypto.randomBytes(2).toString('hex');
+  return `shop-${suffix}`;
+}
+
+const ERP_PORTAL_HOSTS = {
+  PHM: 'pharmigo.mbasofthub.com',
+  SCH: 'school.mbasofthub.com',
+  RES: 'restaurant.mbasofthub.com',
+  SHP: 'shopigo.mbasofthub.com',
+};
+
+function resolveClientIp(req) {
+  return String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '')
+    .split(',')[0]
+    .trim()
+    .slice(0, 64) || '0.0.0.0';
+}
+
+function extractRefHost(ref) {
+  if (!ref) return 'Direct / Typed URL';
+  try {
+    const u = new URL(ref);
+    return (u.hostname || 'Direct / Typed URL').replace(/^www\./, '').slice(0, 64);
+  } catch {
+    return 'Direct / Typed URL';
+  }
+}
+
+export function mountAnalyticsAndDemoRoutes(app, deps) {
+  const {
+    query,
+    requireAdmin,
+    canonicalSaasProduct,
+    evaluateIpTrialRow,
+    approveSaasDomainTrial,
+    issueSaasDomainKey,
+    revokeSaasDomainRecord,
+    computeSaasDomainHash8,
+  } = deps;
+
+  async function recordVisitTelemetry(req, res) {
+    try {
+      const src = req.method === 'GET' ? (req.query || {}) : (req.body || {});
+      const ipAddr = resolveClientIp(req);
+      const ua = String(req.headers['user-agent'] || '').slice(0, 260);
+      const parsedUa = parseUserAgent(ua);
+      const geo = await resolveVisitorGeo(ipAddr, req);
+
+      const fallbackVid = crypto
+        .createHash('sha256')
+        .update(`${ipAddr}|${ua}|${String(src.site_host || '')}`)
+        .digest('hex')
+        .slice(0, 24);
+      const visitorId = String(src.visitor_id || fallbackVid).trim().replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 64) || fallbackVid;
+      const sessionId = String(src.session_id || '').trim().replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 64);
+      const siteHost = String(src.site_host || req.headers.host || 'mbasofthub.com')
+        .toLowerCase()
+        .replace(/^https?:\/\//, '')
+        .split('/')[0]
+        .split(':')[0]
+        .slice(0, 80) || 'mbasofthub.com';
+      const pagePath = String(src.page_path || '/').trim().slice(0, 120) || '/';
+      const productCode = String(src.product_code || 'HUB').toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 16) || 'HUB';
+      const eventType = String(src.event_type || 'page_view').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 32) || 'page_view';
+      const referrer = String(src.referrer || req.headers.referer || '').trim().slice(0, 300);
+      const viewport = String(src.viewport || '').trim().slice(0, 32);
+      const durationSec = Math.max(0, Math.min(120, parseInt(String(src.duration_sec || 0), 10) || 0));
+      const pvInc = eventType === 'page_view' ? 1 : 0;
+
+      await query(
+        `INSERT INTO mba_site_visitors (
+           visitor_id, ip_address, country, region, city, latitude, longitude, timezone, isp,
+           device_type, browser, os, referrer, landing_site, last_site, last_path, last_product,
+           page_views, session_seconds, first_seen_at, last_seen_at
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6, $7, $8, $9,
+           $10, $11, $12, $13, $14, $14, $15, $16,
+           $17, $18, now(), now()
+         )
+         ON CONFLICT (visitor_id) DO UPDATE SET
+           ip_address = $2,
+           country = COALESCE(NULLIF($3, ''), mba_site_visitors.country),
+           region = COALESCE(NULLIF($4, ''), mba_site_visitors.region),
+           city = COALESCE(NULLIF($5, ''), mba_site_visitors.city),
+           latitude = COALESCE($6, mba_site_visitors.latitude),
+           longitude = COALESCE($7, mba_site_visitors.longitude),
+           timezone = COALESCE(NULLIF($8, ''), mba_site_visitors.timezone),
+           isp = COALESCE(NULLIF($9, ''), mba_site_visitors.isp),
+           device_type = $10,
+           browser = $11,
+           os = $12,
+           referrer = CASE WHEN mba_site_visitors.referrer = '' AND $13 <> '' THEN $13 ELSE mba_site_visitors.referrer END,
+           last_site = $14,
+           last_path = $15,
+           last_product = $16,
+           page_views = COALESCE(mba_site_visitors.page_views, 0) + $17,
+           session_seconds = COALESCE(mba_site_visitors.session_seconds, 0) + $18,
+           last_seen_at = now()`,
+        [
+          visitorId, ipAddr, geo.country || 'PK', geo.region || '', geo.city || '',
+          geo.latitude, geo.longitude, geo.timezone || '', geo.isp || '',
+          parsedUa.deviceType, parsedUa.browser, parsedUa.os, referrer, siteHost, pagePath,
+          productCode, pvInc, durationSec,
+        ]
+      );
+
+      if (eventType !== 'heartbeat') {
+        await query(
+          `INSERT INTO mba_visitor_events (
+             visitor_id, session_id, site_host, page_path, product_code, event_type,
+             ip_address, country, region, city, device_type, browser, os, referrer, viewport, duration_sec
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+          [
+            visitorId, sessionId, siteHost, pagePath, productCode, eventType,
+            ipAddr, geo.country || 'PK', geo.region || '', geo.city || '',
+            parsedUa.deviceType, parsedUa.browser, parsedUa.os, referrer, viewport, durationSec,
+          ]
+        );
+      }
+
+      return res.json({ ok: true, visitor_id: visitorId, country: geo.country, city: geo.city });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  }
+
+  app.post(['/api/v2/telemetry/visit', '/api/v2/telemetry/ping'], recordVisitTelemetry);
+  app.get(['/api/v2/telemetry/visit', '/api/v2/telemetry/ping'], recordVisitTelemetry);
+
+  // Public Custom Shop Demo Link & 1-Month Free Trial Request Endpoint
+  app.post('/api/saas/demo-request', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const productCode = canonicalSaasProduct(body.productCode || body.product || 'PHM');
+      const portalHost = ERP_PORTAL_HOSTS[productCode] || ERP_PORTAL_HOSTS.PHM;
+      const ownerName = String(body.ownerName || body.name || '').trim().slice(0, 100);
+      const shopName = String(body.shopName || body.businessName || '').trim().slice(0, 120);
+      const phone = String(body.phone || body.whatsapp || '').trim().slice(0, 40);
+      const email = String(body.email || '').trim().slice(0, 120);
+      const cityInput = String(body.city || '').trim().slice(0, 80);
+      const planInterest = String(body.planInterest || '1-Month Free Trial').trim().slice(0, 60);
+      const notes = String(body.notes || '').trim().slice(0, 400);
+
+      if (!ownerName || ownerName.length < 2) {
+        return res.status(400).json({ ok: false, error: 'Please enter your full name.' });
+      }
+      if (!shopName || shopName.length < 2) {
+        return res.status(400).json({ ok: false, error: 'Please enter your Shop, Pharmacy, School, or Restaurant name.' });
+      }
+      if (!phone || phone.length < 6) {
+        return res.status(400).json({ ok: false, error: 'Please enter a valid WhatsApp / mobile number.' });
+      }
+
+      const ipAddr = resolveClientIp(req);
+      const ua = String(req.headers['user-agent'] || '').slice(0, 200);
+      const geo = await resolveVisitorGeo(ipAddr, req);
+      const city = cityInput || geo.city || '';
+      const country = geo.country || 'PK';
+
+      // Ensure unique slug across collisions by appending short deterministic hash if slug already claimed by a different phone/shop
+      let shopSlug = slugifyShopName(shopName);
+      let demoDomain = `${shopSlug}.${portalHost}`;
+      const existingDom = await query(`SELECT domain, client_name, status, notes FROM saas_domains WHERE domain = $1 LIMIT 1`, [demoDomain]);
+      if (existingDom.rows.length > 0) {
+        const curName = String(existingDom.rows[0].client_name || '').toLowerCase();
+        if (curName && curName !== shopName.toLowerCase()) {
+          const suffix = crypto.createHash('sha1').update(`${shopName}|${phone}`).digest('hex').slice(0, 4);
+          shopSlug = `${shopSlug.slice(0, 27)}-${suffix}`;
+          demoDomain = `${shopSlug}.${portalHost}`;
+        }
+      }
+
+      const demoUrl = `https://${portalHost}/?tenant=${encodeURIComponent(demoDomain)}&shop=${encodeURIComponent(shopName)}&trial=1`;
+
+      // Enforce strict 1-Trial-per-IP-per-ERP
+      let trialGranted = false;
+      let trialAlreadyUsed = false;
+      let daysRemaining = 0;
+      let expiresAt = null;
+      let message = '';
+
+      const ipRes = await query(
+        `SELECT * FROM saas_ip_trials WHERE ip_address = $1 AND product_code = $2 LIMIT 1`,
+        [ipAddr, productCode]
+      );
+
+      if (ipRes.rows.length === 0) {
+        const expDate = new Date(Date.now() + 30 * 86400 * 1000);
+        await query(
+          `INSERT INTO saas_ip_trials (ip_address, product_code, domain, client_name, country, region, city, status, trial_started_at, expires_at, last_seen_at, ping_count, user_agent, notes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'trial', now(), $8, now(), 1, $9, $10)
+           ON CONFLICT (ip_address, product_code) DO UPDATE SET last_seen_at = now()`,
+          [ipAddr, productCode, demoDomain, shopName, country, geo.region || '', city, expDate.toISOString(), ua, `Demo Req: ${ownerName} (${phone})`]
+        );
+
+        await query(
+          `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, max_branches, max_counters, expires_at, notes, last_ip, last_country, ping_count, last_seen_at, updated_at)
+           VALUES ($1, $2, $3, 'trial', 'demo_trial_30d', 10, 5, $4, $5, $6, $7, 1, now(), now())
+           ON CONFLICT (domain) DO UPDATE SET
+             client_name = CASE WHEN saas_domains.status = 'active' THEN saas_domains.client_name ELSE EXCLUDED.client_name END,
+             status = CASE WHEN saas_domains.status = 'active' THEN saas_domains.status ELSE 'trial' END,
+             expires_at = CASE WHEN saas_domains.status = 'active' THEN saas_domains.expires_at ELSE EXCLUDED.expires_at END,
+             notes = EXCLUDED.notes,
+             last_ip = EXCLUDED.last_ip,
+             last_country = EXCLUDED.last_country,
+             updated_at = now()`,
+          [demoDomain, shopName, productCode, expDate.toISOString(), `Owner: ${ownerName} · WA: ${phone} · ${planInterest}`, ipAddr, country]
+        );
+
+        trialGranted = true;
+        daysRemaining = 30;
+        expiresAt = expDate.toISOString().split('T')[0];
+        message = `1-Month (30-Day) Free Trial link created for "${shopName}"! Open your personalized portal below.`;
+      } else {
+        const ipRow = ipRes.rows[0];
+        const ipEval = evaluateIpTrialRow(ipRow);
+        trialAlreadyUsed = true;
+        daysRemaining = Math.max(0, Number(ipEval.daysRemaining || 0));
+        expiresAt = ipEval.expiresAt || null;
+
+        if (!ipEval.isLocked && ipRow.status === 'trial') {
+          // IP still inside its single 30-day window
+          await query(
+            `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, expires_at, notes, last_ip, last_country, last_seen_at, updated_at)
+             VALUES ($1, $2, $3, 'trial', 'demo_trial_30d', $4, $5, $6, $7, now(), now())
+             ON CONFLICT (domain) DO UPDATE SET client_name = COALESCE(NULLIF($2, ''), saas_domains.client_name), last_ip = $6, updated_at = now()`,
+            [demoDomain, shopName, productCode, new Date(ipRow.expires_at).toISOString(), `Owner: ${ownerName} · WA: ${phone}`, ipAddr, country]
+          ).catch(() => {});
+          trialGranted = true;
+          message = `Your custom shop link for "${shopName}" is ready using your active IP trial (${daysRemaining} days remaining).`;
+        } else {
+          await query(
+            `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, notes, last_ip, last_country, last_seen_at, updated_at)
+             VALUES ($1, $2, $3, 'unactivated', 'demo_pending', $4, $5, $6, now(), now())
+             ON CONFLICT (domain) DO UPDATE SET last_ip = $5, updated_at = now()`,
+            [demoDomain, shopName, productCode, `Demo Requested (${planInterest}) · Owner: ${ownerName} · WA: ${phone}`, ipAddr, country]
+          ).catch(() => {});
+          message = `Your 1 free trial per IP was already used earlier, so "${shopName}" demo request was saved for admin approval ($5/mo or $120 Lifetime).`;
+        }
+      }
+
+      const reqCode = `REQ-${productCode}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const insReq = await query(
+        `INSERT INTO mba_demo_requests (
+           request_code, product_code, owner_name, shop_name, shop_slug, demo_domain, demo_url,
+           phone, email, city, country, plan_interest, notes, ip_address,
+           trial_granted, trial_already_used, trial_expires_at, status
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+         RETURNING *`,
+        [
+          reqCode, productCode, ownerName, shopName, shopSlug, demoDomain, demoUrl,
+          phone, email, city, country, planInterest, notes, ipAddr,
+          trialGranted, trialAlreadyUsed, expiresAt ? new Date(`${expiresAt}T23:59:59Z`).toISOString() : null,
+          trialGranted ? 'trial_active' : 'pending_approval',
+        ]
+      );
+
+      await query(
+        `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, country, details)
+         VALUES ($1, 'demo_request_created', $2, $3, $4, $5::jsonb)`,
+        [productCode, demoDomain, ipAddr, country, JSON.stringify({ reqCode, ownerName, shopName, phone, city, trialGranted })]
+      ).catch(() => {});
+
+      return res.json({
+        ok: true,
+        requestCode: reqCode,
+        productCode,
+        ownerName,
+        shopName,
+        shopSlug,
+        demoDomain,
+        domainHash: computeSaasDomainHash8(demoDomain),
+        demoUrl,
+        trialGranted,
+        trialAlreadyUsed,
+        daysRemaining,
+        expiresAt,
+        location: [city, country].filter(Boolean).join(', '),
+        request: insReq.rows[0],
+        message,
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // Admin: Real-Time Website Visitors & Traffic Analytics
+  app.get('/api/v2/admin/analytics/visitors', requireAdmin, async (req, res) => {
+    try {
+      const days = Math.min(90, Math.max(1, parseInt(String(req.query.days || '30'), 10) || 30));
+      const productFilter = String(req.query.product || 'ALL').trim().toUpperCase();
+      const siteFilter = String(req.query.site || 'ALL').trim().toLowerCase();
+
+      const nowMs = Date.now();
+      const cutoffDate = new Date(nowMs - days * 86400 * 1000).toISOString();
+      const cutoff24h = new Date(nowMs - 24 * 3600 * 1000).toISOString();
+      const todayIsoPrefix = new Date().toISOString().slice(0, 10);
+
+      const [visitorsRes, eventsRes, demosRes] = await Promise.all([
+        query(`SELECT * FROM mba_site_visitors ORDER BY last_seen_at DESC LIMIT 1500`),
+        query(`SELECT * FROM mba_visitor_events WHERE created_at >= $1 ORDER BY created_at DESC LIMIT 8000`, [cutoffDate]),
+        query(`SELECT id, product_code, status, created_at FROM mba_demo_requests WHERE created_at >= $1 ORDER BY created_at DESC`, [cutoffDate]),
+      ]);
+
+      const matchProd = (code) => {
+        if (!productFilter || productFilter === 'ALL') return true;
+        return String(code || '').toUpperCase() === productFilter;
+      };
+      const matchSite = (site) => {
+        if (!siteFilter || siteFilter === 'all') return true;
+        return String(site || '').toLowerCase().includes(siteFilter);
+      };
+
+      const allVisitors = visitorsRes.rows.filter((v) => matchProd(v.last_product) && matchSite(v.last_site));
+      const allEvents = eventsRes.rows.filter((e) => matchProd(e.product_code) && matchSite(e.site_host));
+      const demos = demosRes.rows.filter((d) => matchProd(d.product_code));
+
+      const fiveMinAgo = nowMs - 5 * 60 * 1000;
+      const fifteenMinAgo = nowMs - 15 * 60 * 1000;
+      const cutoffMs = new Date(cutoffDate).getTime();
+
+      const activeVisitorsInRange = allVisitors.filter((v) => new Date(v.last_seen_at).getTime() >= cutoffMs);
+      const watching5m = allVisitors.filter((v) => new Date(v.last_seen_at).getTime() >= fiveMinAgo).length;
+      const watching15m = allVisitors.filter((v) => new Date(v.last_seen_at).getTime() >= fifteenMinAgo).length;
+      const todayVisitors = allVisitors.filter((v) => new Date(v.last_seen_at).toISOString().slice(0, 10) === todayIsoPrefix).length;
+      const pageViewsEvents = allEvents.filter((e) => e.event_type === 'page_view' || e.event_type === 'section_view');
+      const todayViews = pageViewsEvents.filter((e) => new Date(e.created_at).toISOString().slice(0, 10) === todayIsoPrefix).length;
+
+      const totalSeconds = activeVisitorsInRange.reduce((acc, v) => acc + Number(v.session_seconds || 0), 0);
+      const avgDurationSec = activeVisitorsInRange.length ? Math.round(totalSeconds / activeVisitorsInRange.length) : 0;
+
+      // Hourly 24h timeline
+      const hourlyMap = new Map();
+      for (let h = 23; h >= 0; h--) {
+        const dt = new Date(nowMs - h * 3600 * 1000);
+        const key = dt.toISOString().slice(0, 13);
+        hourlyMap.set(key, { hour: key, label: `${String(dt.getUTCHours()).padStart(2, '0')}:00`, views: 0, visitorsSet: new Set() });
+      }
+      for (const e of allEvents) {
+        if (new Date(e.created_at).toISOString() < cutoff24h) continue;
+        const hKey = new Date(e.created_at).toISOString().slice(0, 13);
+        const bucket = hourlyMap.get(hKey);
+        if (bucket) {
+          bucket.views += 1;
+          bucket.visitorsSet.add(e.visitor_id);
+        }
+      }
+      const hourlySeries = [...hourlyMap.values()].map((b) => ({
+        hour: b.hour,
+        label: b.label,
+        views: b.views,
+        visitors: b.visitorsSet.size,
+      }));
+
+      // Daily timeline
+      const dailyMap = new Map();
+      for (let i = days - 1; i >= 0; i--) {
+        const dKey = new Date(nowMs - i * 86400 * 1000).toISOString().slice(0, 10);
+        dailyMap.set(dKey, { date: dKey, views: 0, visitorsSet: new Set(), demos: 0 });
+      }
+      for (const e of allEvents) {
+        const dKey = new Date(e.created_at).toISOString().slice(0, 10);
+        const bucket = dailyMap.get(dKey);
+        if (bucket) {
+          bucket.views += 1;
+          bucket.visitorsSet.add(e.visitor_id);
+        }
+      }
+      for (const d of demos) {
+        const dKey = new Date(d.created_at).toISOString().slice(0, 10);
+        const bucket = dailyMap.get(dKey);
+        if (bucket) bucket.demos += 1;
+      }
+      const dailySeries = [...dailyMap.values()].map((b) => ({
+        date: b.date,
+        views: b.views,
+        visitors: b.visitorsSet.size,
+        demos: b.demos,
+      }));
+
+      const siteStats = new Map();
+      for (const e of allEvents) {
+        const cleanPath = e.page_path && e.page_path !== '/' ? e.page_path.replace(/\/+$/, '') : '';
+        const key = `${e.site_host}${cleanPath}`;
+        if (!siteStats.has(key)) siteStats.set(key, { target: key, site: e.site_host, path: e.page_path, product: e.product_code, views: 0, visitorsSet: new Set() });
+        const st = siteStats.get(key);
+        st.views += 1;
+        st.visitorsSet.add(e.visitor_id);
+      }
+      const bySite = [...siteStats.values()]
+        .map((s) => ({ target: s.target, site: s.site, path: s.path, product: s.product, views: s.views, visitors: s.visitorsSet.size }))
+        .sort((a, b) => b.views - a.views)
+        .slice(0, 15);
+
+      const countryMap = new Map();
+      const cityMap = new Map();
+      const deviceMap = new Map();
+      const browserMap = new Map();
+      const refMap = new Map();
+
+      for (const v of activeVisitorsInRange) {
+        const isOnline = new Date(v.last_seen_at).getTime() >= fiveMinAgo;
+        const cc = v.country || 'PK';
+        if (!countryMap.has(cc)) countryMap.set(cc, { country: cc, visitors: 0, views: 0, online: 0 });
+        const cm = countryMap.get(cc);
+        cm.visitors += 1;
+        cm.views += Number(v.page_views || 1);
+        if (isOnline) cm.online += 1;
+
+        const cityLabel = [v.city || v.region || 'Unknown City', cc].filter(Boolean).join(', ');
+        if (!cityMap.has(cityLabel)) {
+          cityMap.set(cityLabel, {
+            label: cityLabel, city: v.city || '', region: v.region || '', country: cc,
+            visitors: 0, views: 0, online: 0, latitude: v.latitude, longitude: v.longitude,
+          });
+        }
+        const cty = cityMap.get(cityLabel);
+        cty.visitors += 1;
+        cty.views += Number(v.page_views || 1);
+        if (isOnline) cty.online += 1;
+
+        const dev = v.device_type || 'Desktop';
+        deviceMap.set(dev, (deviceMap.get(dev) || 0) + 1);
+
+        const brw = v.browser || 'Other';
+        browserMap.set(brw, (browserMap.get(brw) || 0) + 1);
+
+        const rHost = extractRefHost(v.referrer);
+        refMap.set(rHost, (refMap.get(rHost) || 0) + 1);
+      }
+
+      const byCountry = [...countryMap.values()].sort((a, b) => b.visitors - a.visitors).slice(0, 20);
+      const byCity = [...cityMap.values()].sort((a, b) => b.online - a.online || b.visitors - a.visitors).slice(0, 20);
+      const byDevice = [...deviceMap.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
+      const byBrowser = [...browserMap.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count).slice(0, 8);
+      const byReferrer = [...refMap.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count).slice(0, 10);
+
+      const liveWatchers = allVisitors.slice(0, 80).map((v) => ({
+        ...v,
+        online_5m: new Date(v.last_seen_at).getTime() >= fiveMinAgo,
+        online_15m: new Date(v.last_seen_at).getTime() >= fifteenMinAgo,
+        location: [v.city, v.region, v.country].filter(Boolean).join(', ') || v.country || 'Unknown',
+        ref_host: extractRefHost(v.referrer),
+      }));
+
+      return res.json({
+        ok: true,
+        summary: {
+          watching_now_5m: watching5m,
+          watching_now_15m: watching15m,
+          unique_visitors: activeVisitorsInRange.length,
+          all_time_visitors: allVisitors.length,
+          total_page_views: pageViewsEvents.length || activeVisitorsInRange.reduce((a, v) => a + Number(v.page_views || 1), 0),
+          today_visitors: todayVisitors,
+          today_views: todayViews,
+          avg_duration_sec: avgDurationSec,
+          countries_count: countryMap.size,
+          demo_requests_total: demos.length,
+          demo_requests_pending: demos.filter((d) => d.status === 'pending_approval').length,
+        },
+        hourly_series: hourlySeries,
+        daily_series: dailySeries,
+        by_site: bySite,
+        by_country: byCountry,
+        by_city: byCity,
+        by_device: byDevice,
+        by_browser: byBrowser,
+        by_referrer: byReferrer,
+        live_watchers: liveWatchers,
+        recent_events: allEvents.slice(0, 50),
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // Admin: List & Manage Custom Shop Demo Requests
+  app.get('/api/v2/admin/demo-requests', requireAdmin, async (req, res) => {
+    try {
+      const product = String(req.query.product || 'ALL').trim().toUpperCase();
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const r = await query(`SELECT * FROM mba_demo_requests ORDER BY created_at DESC LIMIT 300`);
+      const rows = (r.rows || []).filter((row) => {
+        if (product !== 'ALL' && String(row.product_code || '').toUpperCase() !== product) return false;
+        if (q && !JSON.stringify(row).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      return res.json({ ok: true, requests: rows });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  app.post('/api/v2/admin/demo-requests/action', requireAdmin, async (req, res) => {
+    try {
+      const { action, id, durationMonths = 1, branches = 10, counters = 5, amountUsd = 0, amountPkr = 0, paymentMethod = 'JazzCash', notes = '' } = req.body || {};
+      const existing = await query(`SELECT * FROM mba_demo_requests WHERE id = $1 LIMIT 1`, [Number(id)]);
+      if (!existing.rows.length) {
+        return res.status(404).json({ ok: false, error: 'Demo request record not found.' });
+      }
+      const row = existing.rows[0];
+
+      if (action === 'approve_trial') {
+        const result = await approveSaasDomainTrial({
+          domain: row.demo_domain,
+          clientName: row.shop_name,
+          productCode: row.product_code,
+          branches,
+          counters,
+          notes: notes || `30d Trial approved from Demo Request ${row.request_code}`,
+        });
+        await query(
+          `UPDATE mba_demo_requests SET status = 'trial_active', trial_granted = true, trial_expires_at = $2, admin_notes = $3, updated_at = now() WHERE id = $1`,
+          [row.id, result.record?.expires_at || new Date(Date.now() + 30 * 86400 * 1000).toISOString(), notes || '30d Trial Approved']
+        );
+        return res.json({ ok: true, message: result.message, demoUrl: row.demo_url });
+      }
+
+      if (action === 'issue_key') {
+        const result = await issueSaasDomainKey({
+          domain: row.demo_domain,
+          clientName: row.shop_name,
+          productCode: row.product_code,
+          durationMonths,
+          branches,
+          counters,
+          amountUsd,
+          amountPkr,
+          paymentMethod,
+          notes: notes || `Activated from Demo Request ${row.request_code}`,
+        });
+        await query(
+          `UPDATE mba_demo_requests SET status = 'converted', trial_expires_at = $2, admin_notes = $3, updated_at = now() WHERE id = $1`,
+          [row.id, result.record?.expires_at || null, `Key: ${result.licenseKey}`]
+        );
+        return res.json({ ok: true, licenseKey: result.licenseKey, demoUrl: row.demo_url, record: result.record, message: result.message });
+      }
+
+      if (action === 'revoke') {
+        await revokeSaasDomainRecord({ domain: row.demo_domain, clientName: row.shop_name, productCode: row.product_code, notes: notes || 'Revoked by admin' });
+        await query(`UPDATE mba_demo_requests SET status = 'revoked', admin_notes = $2, updated_at = now() WHERE id = $1`, [row.id, notes || 'Revoked']);
+        return res.json({ ok: true, message: `Demo domain "${row.demo_domain}" revoked.` });
+      }
+
+      if (action === 'mark_contacted') {
+        await query(`UPDATE mba_demo_requests SET status = 'contacted', admin_notes = COALESCE(NULLIF($2, ''), admin_notes), updated_at = now() WHERE id = $1`, [row.id, notes]);
+        return res.json({ ok: true, message: 'Marked as contacted.' });
+      }
+
+      if (action === 'delete') {
+        await query(`DELETE FROM mba_demo_requests WHERE id = $1`, [row.id]);
+        return res.json({ ok: true, deleted: true });
+      }
+
+      return res.status(400).json({ ok: false, error: 'Unsupported action.' });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+}

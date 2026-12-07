@@ -1405,4 +1405,6 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       return res.status(500).json({ ok: false, error: err.message });
     }
   });
+
+  return { requireAdmin, computeSaasDomainHash8 };
 }

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'url';
 import { query, initSchema } from './db.js';
 import { mountDesktopAndAdminRoutes } from './desktop_licensing.js';
 import { mountSaasAiRoutes } from './saasAiCopilot.js';
+import { mountAnalyticsAndDemoRoutes } from './analytics_and_demos.js';
 
 const __filename_idx = fileURLToPath(import.meta.url);
 const __dirname_idx = path.dirname(__filename_idx);
@@ -1154,6 +1155,142 @@ app.post('/api/saas/admin/ip-trial/action', async (req, res) => {
   }
 });
 
+// Shared SaaS domain trial / license key / revocation helpers (used by /api/saas/admin/update & demo requests)
+async function revokeSaasDomainRecord({ domain: rawDomain, clientName = '', productCode = 'PHM', notes = '', ipAddr = '' }) {
+  const domain = normalizeTenant(rawDomain);
+  const cleanProd = String(productCode || 'PHM').toUpperCase();
+  const r = await query(
+    `INSERT INTO saas_domains (domain, client_name, product_code, status, notes, updated_at)
+     VALUES ($1, $2, $3, 'revoked', $4, now())
+     ON CONFLICT (domain) DO UPDATE SET status = 'revoked', notes = COALESCE(NULLIF($4, ''), saas_domains.notes), updated_at = now()
+     RETURNING *`,
+    [domain, clientName || domain, cleanProd, notes || 'Revoked by MBA SoftHub']
+  );
+  await query(
+    `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, details) VALUES ($1, 'saas_revoked', $2, $3, $4::jsonb)`,
+    [cleanProd, domain, ipAddr, JSON.stringify({ notes })]
+  ).catch(() => {});
+  return { ok: true, message: `Domain "${domain}" REVOKED across all devices!`, domain: r.rows[0] };
+}
+
+async function approveSaasDomainTrial({ domain: rawDomain, clientName = '', productCode = 'PHM', branches = 50, counters = 20, notes = '', ipAddr = '' }) {
+  const domain = normalizeTenant(rawDomain);
+  const cleanProd = String(productCode || 'PHM').toUpperCase();
+  const expDate = new Date(Date.now() + 30 * 86400 * 1000);
+  const br = parseInt(branches, 10) || 50;
+  const ct = parseInt(counters, 10) || 20;
+  const r = await query(
+    `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, max_branches, max_counters, expires_at, notes, updated_at)
+     VALUES ($1, $2, $3, 'trial', 'partner_enterprise', $4, $5, $6, $7, now())
+     ON CONFLICT (domain) DO UPDATE SET
+       client_name = COALESCE(NULLIF($2, ''), saas_domains.client_name),
+       product_code = $3,
+       status = 'trial',
+       max_branches = $4,
+       max_counters = $5,
+       expires_at = $6,
+       notes = COALESCE(NULLIF($7, ''), saas_domains.notes),
+       updated_at = now()
+     RETURNING *`,
+    [domain, clientName || defaultClientNameForProduct(domain, cleanProd), cleanProd, br, ct, expDate.toISOString(), notes || '1-Month (30d) Trial approved by Admin']
+  );
+  await query(
+    `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, details) VALUES ($1, 'saas_trial_approved', $2, $3, $4::jsonb)`,
+    [cleanProd, domain, ipAddr, JSON.stringify({ days: 30 })]
+  ).catch(() => {});
+  const row = r.rows[0];
+  return {
+    ok: true,
+    message: `Domain "${domain}" approved for 1-Month (30-Day) Free SaaS Trial!`,
+    record: { ...row, ...evaluateSaasRow(row) },
+  };
+}
+
+async function issueSaasDomainKey({
+  domain: rawDomain,
+  clientName = '',
+  productCode = 'PHM',
+  durationMonths = 12,
+  customExpiry = '',
+  anyCloud = false,
+  branches = 50,
+  counters = 20,
+  amountUsd = 0,
+  amountPkr = 0,
+  paymentMethod = 'JazzCash',
+  notes = '',
+  ipAddr = '',
+}) {
+  const domain = normalizeTenant(rawDomain);
+  const cleanProd = String(productCode || 'PHM').toUpperCase();
+  let expHex = 'FFFF';
+  let expiresAt = new Date('2099-12-31T23:59:59Z');
+  if (String(durationMonths) !== '999' && customExpiry !== 'lifetime') {
+    if (customExpiry) {
+      expiresAt = new Date(`${customExpiry}T23:59:59Z`);
+    } else {
+      expiresAt = new Date();
+      expiresAt.setMonth(expiresAt.getMonth() + (parseInt(durationMonths, 10) || 12));
+    }
+    const expEpoch = Math.floor(expiresAt.getTime() / (1000 * 86400));
+    expHex = (expEpoch & 0xffff).toString(16).toUpperCase().padStart(4, '0');
+  }
+
+  const br = parseInt(branches, 10) || 50;
+  const ct = parseInt(counters, 10) || 20;
+  const limitsHex = (((br & 0xff) << 8) | (ct & 0xff)).toString(16).toUpperCase().padStart(4, '0');
+  const domainHash8 = anyCloud ? 'ANYCLOUD' : computeDomainHash8(domain);
+  const sig = computeSaasSignature(cleanProd, expHex, limitsHex, domainHash8);
+  const licenseKey = `MBA-SAAS-${cleanProd}-${expHex}-${limitsHex}-${domainHash8}-${sig}`;
+  const planTier = br > 1 ? 'partner_enterprise' : (ct > 1 ? 'single_shop_cloud' : 'starter');
+  const finalClient = clientName || defaultClientNameForProduct(domain, cleanProd);
+
+  const r = await query(
+    `INSERT INTO saas_domains (domain, client_name, product_code, status, license_key, plan_tier, max_branches, max_counters, expires_at, notes, updated_at)
+     VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, $9, now())
+     ON CONFLICT (domain) DO UPDATE SET
+       client_name = COALESCE(NULLIF($2, ''), saas_domains.client_name),
+       product_code = $3,
+       status = 'active',
+       license_key = $4,
+       plan_tier = $5,
+       max_branches = $6,
+       max_counters = $7,
+       expires_at = $8,
+       notes = COALESCE(NULLIF($9, ''), saas_domains.notes),
+       updated_at = now()
+     RETURNING *`,
+    [domain, finalClient, cleanProd, licenseKey, planTier, br, ct, expiresAt.toISOString(), notes]
+  );
+
+  if (Number(amountUsd) > 0 || Number(amountPkr) > 0) {
+    await query(
+      `INSERT INTO mba_payments (product_code, customer_name, license_key, amount_usd, amount_pkr, payment_method, status, notes)
+       VALUES ($1, $2, $3, $4, $5, $6, 'paid', $7)`,
+      [cleanProd, finalClient, licenseKey, Number(amountUsd) || 0, Number(amountPkr) || 0, String(paymentMethod || 'JazzCash'), `SaaS Domain: ${domain}${notes ? ' · ' + notes : ''}`]
+    ).catch(() => {});
+  }
+
+  await query(
+    `UPDATE saas_ip_trials SET status = 'converted', expires_at = GREATEST(expires_at, $3) WHERE domain = $1 AND product_code = $2`,
+    [domain, canonicalSaasProduct(cleanProd), expiresAt.toISOString()]
+  ).catch(() => {});
+
+  await query(
+    `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, details) VALUES ($1, 'saas_approved', $2, $3, $4::jsonb)`,
+    [cleanProd, domain, ipAddr, JSON.stringify({ licenseKey, durationMonths })]
+  ).catch(() => {});
+
+  const row = r.rows[0];
+  return {
+    ok: true,
+    message: `Domain "${domain}" is now ACTIVE! Key: ${licenseKey}`,
+    licenseKey,
+    domainHash: domainHash8,
+    record: { ...row, ...evaluateSaasRow(row) },
+  };
+}
+
 // 5. Master Keygen Admin: Approve / Trial / Activate / Extend / Revoke / Delete Any Cloud SaaS Domain
 app.post('/api/saas/admin/update', async (req, res) => {
   if (!isMasterAuthorized(req)) {
@@ -1177,22 +1314,10 @@ app.post('/api/saas/admin/update', async (req, res) => {
     } = req.body || {};
     const domain = normalizeTenant(rawDomain);
     if (!domain) return res.status(400).json({ ok: false, error: 'domain is required' });
-    const cleanProd = String(productCode || 'PHM').toUpperCase();
     const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
 
     if (action === 'revoke') {
-      const r = await query(
-        `INSERT INTO saas_domains (domain, client_name, product_code, status, notes, updated_at)
-         VALUES ($1, $2, $3, 'revoked', $4, now())
-         ON CONFLICT (domain) DO UPDATE SET status = 'revoked', notes = COALESCE(NULLIF($4, ''), saas_domains.notes), updated_at = now()
-         RETURNING *`,
-        [domain, clientName || domain, cleanProd, notes || 'Revoked by MBA SoftHub']
-      );
-      await query(
-        `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, details) VALUES ($1, 'saas_revoked', $2, $3, $4::jsonb)`,
-        [cleanProd, domain, ipAddr, JSON.stringify({ notes })]
-      ).catch(() => {});
-      return res.json({ ok: true, message: `Domain "${domain}" REVOKED across all devices!`, domain: r.rows[0] });
+      return res.json(await revokeSaasDomainRecord({ domain, clientName, productCode, notes, ipAddr }));
     }
 
     if (action === 'delete') {
@@ -1201,103 +1326,24 @@ app.post('/api/saas/admin/update', async (req, res) => {
     }
 
     if (action === 'approve_trial') {
-      const expDate = new Date(Date.now() + 30 * 86400 * 1000);
-      const br = parseInt(branches, 10) || 50;
-      const ct = parseInt(counters, 10) || 20;
-      const r = await query(
-        `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, max_branches, max_counters, expires_at, notes, updated_at)
-         VALUES ($1, $2, $3, 'trial', 'partner_enterprise', $4, $5, $6, $7, now())
-         ON CONFLICT (domain) DO UPDATE SET
-           client_name = COALESCE(NULLIF($2, ''), saas_domains.client_name),
-           product_code = $3,
-           status = 'trial',
-           max_branches = $4,
-           max_counters = $5,
-           expires_at = $6,
-           notes = COALESCE(NULLIF($7, ''), saas_domains.notes),
-           updated_at = now()
-         RETURNING *`,
-        [domain, clientName || defaultClientNameForProduct(domain, cleanProd), cleanProd, br, ct, expDate.toISOString(), notes || '1-Month (30d) Trial approved by Admin']
-      );
-      await query(
-        `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, details) VALUES ($1, 'saas_trial_approved', $2, $3, $4::jsonb)`,
-        [cleanProd, domain, ipAddr, JSON.stringify({ days: 30 })]
-      ).catch(() => {});
-      const row = r.rows[0];
-      return res.json({
-        ok: true,
-        message: `Domain "${domain}" approved for 1-Month (30-Day) Free SaaS Trial!`,
-        record: { ...row, ...evaluateSaasRow(row) },
-      });
+      return res.json(await approveSaasDomainTrial({ domain, clientName, productCode, branches, counters, notes, ipAddr }));
     }
 
-    // Default / 'activate' / 'approve': Generate signed MBA-SAAS key & set ACTIVE
-    let expHex = 'FFFF';
-    let expiresAt = new Date('2099-12-31T23:59:59Z');
-    if (String(durationMonths) !== '999' && customExpiry !== 'lifetime') {
-      if (customExpiry) {
-        expiresAt = new Date(`${customExpiry}T23:59:59Z`);
-      } else {
-        expiresAt = new Date();
-        expiresAt.setMonth(expiresAt.getMonth() + (parseInt(durationMonths, 10) || 12));
-      }
-      const expEpoch = Math.floor(expiresAt.getTime() / (1000 * 86400));
-      expHex = (expEpoch & 0xffff).toString(16).toUpperCase().padStart(4, '0');
-    }
-
-    const br = parseInt(branches, 10) || 50;
-    const ct = parseInt(counters, 10) || 20;
-    const limitsHex = (((br & 0xff) << 8) | (ct & 0xff)).toString(16).toUpperCase().padStart(4, '0');
-    const domainHash8 = anyCloud ? 'ANYCLOUD' : computeDomainHash8(domain);
-    const sig = computeSaasSignature(cleanProd, expHex, limitsHex, domainHash8);
-    const licenseKey = `MBA-SAAS-${cleanProd}-${expHex}-${limitsHex}-${domainHash8}-${sig}`;
-    const planTier = br > 1 ? 'partner_enterprise' : (ct > 1 ? 'single_shop_cloud' : 'starter');
-    const finalClient = clientName || defaultClientNameForProduct(domain, cleanProd);
-
-    const r = await query(
-      `INSERT INTO saas_domains (domain, client_name, product_code, status, license_key, plan_tier, max_branches, max_counters, expires_at, notes, updated_at)
-       VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, $9, now())
-       ON CONFLICT (domain) DO UPDATE SET
-         client_name = COALESCE(NULLIF($2, ''), saas_domains.client_name),
-         product_code = $3,
-         status = 'active',
-         license_key = $4,
-         plan_tier = $5,
-         max_branches = $6,
-         max_counters = $7,
-         expires_at = $8,
-         notes = COALESCE(NULLIF($9, ''), saas_domains.notes),
-         updated_at = now()
-       RETURNING *`,
-      [domain, finalClient, cleanProd, licenseKey, planTier, br, ct, expiresAt.toISOString(), notes]
-    );
-
-    if (Number(amountUsd) > 0 || Number(amountPkr) > 0) {
-      await query(
-        `INSERT INTO mba_payments (product_code, customer_name, license_key, amount_usd, amount_pkr, payment_method, status, notes)
-         VALUES ($1, $2, $3, $4, $5, $6, 'paid', $7)`,
-        [cleanProd, finalClient, licenseKey, Number(amountUsd) || 0, Number(amountPkr) || 0, String(paymentMethod || 'JazzCash'), `SaaS Domain: ${domain}${notes ? ' · ' + notes : ''}`]
-      ).catch(() => {});
-    }
-
-    await query(
-      `UPDATE saas_ip_trials SET status = 'converted', expires_at = GREATEST(expires_at, $3) WHERE domain = $1 AND product_code = $2`,
-      [domain, canonicalSaasProduct(cleanProd), expiresAt.toISOString()]
-    ).catch(() => {});
-
-    await query(
-      `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, details) VALUES ($1, 'saas_approved', $2, $3, $4::jsonb)`,
-      [cleanProd, domain, ipAddr, JSON.stringify({ licenseKey, durationMonths })]
-    ).catch(() => {});
-
-    const row = r.rows[0];
-    res.json({
-      ok: true,
-      message: `Domain "${domain}" is now ACTIVE! Key: ${licenseKey}`,
-      licenseKey,
-      domainHash: domainHash8,
-      record: { ...row, ...evaluateSaasRow(row) },
-    });
+    return res.json(await issueSaasDomainKey({
+      domain,
+      clientName,
+      productCode,
+      durationMonths,
+      customExpiry,
+      anyCloud,
+      branches,
+      counters,
+      amountUsd,
+      amountPkr,
+      paymentMethod,
+      notes,
+      ipAddr,
+    }));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2570,7 +2616,17 @@ app.post('/api/shopigo/sync-batch', async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 // 7. MBA SOFTHUB DESKTOP HWID TRIAL/LICENSE V2 + ADMIN DASHBOARD
 // ─────────────────────────────────────────────────────────────
-mountDesktopAndAdminRoutes(app, { query, jwtSecret: JWT_SECRET });
+const { requireAdmin, computeSaasDomainHash8 } = mountDesktopAndAdminRoutes(app, { query, jwtSecret: JWT_SECRET });
+mountAnalyticsAndDemoRoutes(app, {
+  query,
+  requireAdmin,
+  canonicalSaasProduct,
+  evaluateIpTrialRow,
+  approveSaasDomainTrial,
+  issueSaasDomainKey,
+  revokeSaasDomainRecord,
+  computeSaasDomainHash8,
+});
 mountSaasAiRoutes(app, { query, normalizeTenant });
 const adminPublicDir = path.resolve(__dirname_idx, '..', 'public', 'admin');
 app.get('/admin', (_req, res) => res.sendFile(path.join(adminPublicDir, 'index.html')));

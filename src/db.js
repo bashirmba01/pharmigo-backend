@@ -2,6 +2,7 @@
 import 'dotenv/config';
 import pg from 'pg';
 import { initDesktopLicensingSchema } from './desktop_licensing.js';
+import { initAnalyticsAndDemoSchema } from './analytics_and_demos.js';
 const { Pool } = pg;
 
 if (!process.env.DATABASE_URL) {
@@ -629,5 +630,6 @@ export async function initSchema() {
   await query(`CREATE INDEX IF NOT EXISTS idx_saas_ip_trials_seen ON saas_ip_trials (last_seen_at DESC)`).catch(() => {});
 
   await initDesktopLicensingSchema(query);
+  await initAnalyticsAndDemoSchema(query);
   console.log('✅ Master Schema Initialized: Pharmigo Multi-Tenant SaaS, Restaurant, School, Shoppigo & MBA Desktop Licensing Active');
 }

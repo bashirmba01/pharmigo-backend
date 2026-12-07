@@ -253,6 +253,65 @@
     .rem-life { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.38); }
     .rem-muted { background: rgba(148, 163, 184, 0.14); color: var(--muted); border: 1px solid var(--border); }
 
+    /* Real-Time Animated Charts, Radar Pulse & Geo Widgets */
+    @keyframes mbaSonar {
+      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.72); }
+      70% { box-shadow: 0 0 0 11px rgba(16, 185, 129, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+    }
+    @keyframes mbaStrokeDraw {
+      from { stroke-dashoffset: var(--dash-len, 1600); }
+      to { stroke-dashoffset: 0; }
+    }
+    @keyframes mbaAreaFade {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes mbaBarGrow {
+      from { transform: scaleY(0); }
+      to { transform: scaleY(1); }
+    }
+    .dot-pulse { animation: mbaSonar 1.8s infinite; }
+    .chart-path-anim {
+      stroke-dasharray: var(--dash-len, 1600);
+      stroke-dashoffset: var(--dash-len, 1600);
+      animation: mbaStrokeDraw 1.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .chart-area-anim { animation: mbaAreaFade 0.85s ease-out forwards; }
+    .chart-bar-anim {
+      transform-box: fill-box;
+      transform-origin: bottom center;
+      animation: mbaBarGrow 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    .bar-fill { transition: width 0.8s cubic-bezier(0.22, 1, 0.36, 1); }
+    .bar-fill-emerald { background: linear-gradient(90deg, #10b981, #22d3ee); }
+    .bar-fill-amber { background: linear-gradient(90deg, #f59e0b, #fb7185); }
+    .chart-wrap { position: relative; width: 100%; }
+    .chart-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: var(--muted); font-weight: 600; align-items: center; }
+    .chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .chart-legend i { width: 9px; height: 9px; border-radius: 99px; display: inline-block; }
+    #chartTooltip {
+      position: fixed; pointer-events: none; z-index: 90;
+      padding: 8px 11px; border-radius: 9px; font-size: 11.5px; line-height: 1.45;
+      background: rgba(7, 11, 22, 0.96); color: #f8fafc;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+      opacity: 0; transition: opacity 0.12s ease; white-space: nowrap;
+    }
+    .geo-map-box {
+      position: relative; border: 1px solid var(--border); border-radius: 11px;
+      background: radial-gradient(ellipse 80% 70% at 50% 45%, rgba(14, 165, 233, 0.09), rgba(7, 9, 15, 0.92));
+      overflow: hidden; padding: 8px;
+    }
+    svg.geo-svg { width: 100%; height: 225px; display: block; }
+    .grid-3-eq { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    @media (max-width: 1060px) { .grid-3-eq { grid-template-columns: 1fr; } }
+    .highlight-violet { border-color: rgba(139, 92, 246, 0.38); }
+    .tag-pending_approval { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+    .tag-trial_active { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; }
+    .tag-converted { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+    .tag-contacted { background: rgba(139, 92, 246, 0.18); color: #c4b5fd; }
+
     .feed-list { display: flex; flex-direction: column; gap: 8px; max-height: 290px; overflow: auto; }
     .feed-item {
       display: flex; justify-content: space-between; align-items: center; gap: 10px;
@@ -305,6 +364,14 @@
       <button type="button" class="nav-btn" data-view="overview" aria-current="page">
         <span>Overview</span>
       </button>
+      <button type="button" class="nav-btn" data-view="visitors">
+        <span>Live Visitors &amp; Traffic</span>
+        <span id="navLiveWatchBadge" class="nav-badge">0 live</span>
+      </button>
+      <button type="button" class="nav-btn" data-view="demos">
+        <span>Shop Demo Requests</span>
+        <span id="navDemoReqBadge" class="nav-badge warn">0</span>
+      </button>
       <button type="button" class="nav-btn" data-view="portals">
         <span>SaaS Approvals</span>
         <span id="navSaasPendingBadge" class="nav-badge warn">0</span>
@@ -314,7 +381,7 @@
         <span id="navLicenseBadge" class="nav-badge">0</span>
       </button>
       <button type="button" class="nav-btn" data-view="erpkeygen">
-        <span>D:\school Keygen</span>
+        <span>ERP &amp; Cloud Keygen</span>
         <span id="navLegacyBadge" class="nav-badge">0</span>
       </button>
     </div>
@@ -363,7 +430,7 @@
         <div class="page-head">
           <div>
             <h2>Good day, MBA SoftHub Admin</h2>
-            <p id="overviewSub">Unified SaaS tenant approvals, 1-PC trials, D:\school ERP keygen &amp; live telemetry</p>
+            <p id="overviewSub">Real-time website visitors, custom shop demo links, SaaS approvals &amp; desktop licensing telemetry</p>
           </div>
           <select id="daysRange" class="select-ctrl" aria-label="Chart range">
             <option value="7">Last 7 days</option>
@@ -386,7 +453,30 @@
           <div class="card highlight-cyan"><span class="kpi-label">Web Trials (1-Mo / IP)</span><span id="kpiTrials" class="kpi-val" style="color:#38bdf8">0</span><span id="kpiTrialsSub" class="kpi-sub">72h PC + 30d Web</span></div>
           <div class="card highlight-cyan"><span class="kpi-label">Revenue This Month</span><span id="kpiRevMonth" class="kpi-val">$0</span><span id="kpiRevAllSub" class="kpi-sub">$0 all time</span></div>
           <div class="card"><span class="kpi-label">Registered PCs</span><span id="kpiTotalPcs" class="kpi-val">0</span><span id="kpiSaasSub" class="kpi-sub">0 SaaS portals</span></div>
-          <div class="card"><span class="kpi-label">D:\school ERP Keys</span><span id="kpiLegacyKeys" class="kpi-val">0</span><span class="kpi-sub">Cloud synced HWID keys</span></div>
+          <div class="card"><span class="kpi-label">ERP HWID Keys</span><span id="kpiLegacyKeys" class="kpi-val">0</span><span class="kpi-sub">Cloud synced keys</span></div>
+        </div>
+
+        <div class="grid-kpi" style="margin-top:2px">
+          <div class="card highlight-emerald">
+            <span class="kpi-label" style="display:flex;align-items:center;gap:6px"><span class="dot-pulse"></span> Watching Websites Now</span>
+            <span id="kpiWatchNow" class="kpi-val" style="color:#34d399">0</span>
+            <span id="kpiWatchSub" class="kpi-sub">Active in last 5 min · 0 in 15m</span>
+          </div>
+          <div class="card highlight-cyan">
+            <span class="kpi-label">Unique Web Visitors</span>
+            <span id="kpiVisitorsTotal" class="kpi-val" style="color:#38bdf8">0</span>
+            <span id="kpiViewsSub" class="kpi-sub">0 page views · 0 today</span>
+          </div>
+          <div class="card highlight-violet">
+            <span class="kpi-label">Countries Watching</span>
+            <span id="kpiCountriesCount" class="kpi-val" style="color:#c4b5fd">0</span>
+            <span id="kpiTopCountrySub" class="kpi-sub">Avg session: 0s</span>
+          </div>
+          <div class="card">
+            <span class="kpi-label">Shop Demo Links</span>
+            <span id="kpiDemoReqs" class="kpi-val" style="color:#fbbf24">0</span>
+            <span id="kpiDemoSub" class="kpi-sub">0 waiting approval</span>
+          </div>
         </div>
 
         <!-- LIVE WEB TRIALS (PER-IP 1-MONTH GEO TELEMETRY) -->
@@ -410,24 +500,64 @@
           </div>
         </div>
 
-        <div class="grid-2" style="margin-top:4px">
+        <div class="grid-2-eq" style="margin-top:4px">
           <div class="card">
             <div class="card-hdr">
-              <h3>Revenue Curve (USD)</h3>
-              <span id="revCurveTotal" class="mono" style="font-weight:800;color:#34d399">$0</span>
+              <div>
+                <h3>Website Visitors &amp; Views Trend (Animated)</h3>
+                <span class="kpi-sub">Daily visitors, page views &amp; custom shop demo conversions</span>
+              </div>
+              <div class="chart-legend">
+                <span><i style="background:#38bdf8"></i>Views</span>
+                <span><i style="background:#10b981"></i>Visitors</span>
+                <span><i style="background:#f59e0b"></i>Shop Demos</span>
+              </div>
             </div>
-            <svg id="svgRevenue" class="chart" viewBox="0 0 600 185" aria-label="Revenue trend chart"></svg>
+            <div class="chart-wrap">
+              <svg id="svgVisitorsOverview" class="chart" viewBox="0 0 600 195" aria-label="Website visitors trend chart"></svg>
+            </div>
           </div>
 
           <div class="card">
             <div class="card-hdr">
-              <h3>Desktop Trial Conversion</h3>
-              <span class="kpi-sub">3-day trial -&gt; Paid</span>
+              <div>
+                <h3>Revenue Curve (USD)</h3>
+                <span class="kpi-sub">Hover any day node to inspect daily earnings</span>
+              </div>
+              <span id="revCurveTotal" class="mono" style="font-weight:800;color:#34d399">$0</span>
+            </div>
+            <div class="chart-wrap">
+              <svg id="svgRevenue" class="chart" viewBox="0 0 600 195" aria-label="Revenue trend chart"></svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-3-eq" style="margin-top:4px">
+          <div class="card">
+            <div class="card-hdr">
+              <h3>Top Pages Viewed</h3>
+              <button type="button" class="btn btn-sm" id="btnJumpVisitorsFromOv">Open Live Traffic -&gt;</button>
+            </div>
+            <div id="ovTopSitesBox"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-hdr">
+              <h3>Where Visitors Watch From</h3>
+              <span class="kpi-sub">Live Geo Countries</span>
+            </div>
+            <div id="ovTopCountriesBox"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-hdr">
+              <h3>Trial Conversion</h3>
+              <span class="kpi-sub">Trials -&gt; Paid</span>
             </div>
             <div class="donut-wrap">
               <svg width="130" height="130" viewBox="0 0 130 130" aria-label="Trial conversion donut">
                 <circle cx="65" cy="65" r="50" fill="none" stroke="rgba(239,68,68,0.28)" stroke-width="14"></circle>
-                <circle id="donutArc" cx="65" cy="65" r="50" fill="none" stroke="#10b981" stroke-width="14" stroke-dasharray="0 315" transform="rotate(-90 65 65)" stroke-linecap="round"></circle>
+                <circle id="donutArc" cx="65" cy="65" r="50" fill="none" stroke="#10b981" stroke-width="14" stroke-dasharray="0 315" transform="rotate(-90 65 65)" stroke-linecap="round" style="transition:stroke-dasharray 0.8s ease"></circle>
                 <text id="donutPctText" x="65" y="70" text-anchor="middle" fill="currentColor" font-size="22" font-weight="800">0%</text>
               </svg>
               <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
@@ -452,6 +582,178 @@
         <div class="card">
           <div class="card-hdr"><h3>Expiring Soon (Next 7 Days)</h3></div>
           <div id="expiringList" class="feed-list"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: LIVE VISITORS & WEBSITE TRAFFIC ANALYTICS -->
+      <section id="view-visitors" class="view-section hidden">
+        <div class="page-head">
+          <div>
+            <h2>Real-Time Website Visitors &amp; Geo Traffic</h2>
+            <p>Track how many visitors opened MBA SoftHub websites &amp; ERP pages, live watchers right now, cities/countries, devices, and referrers.</p>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="visSiteFilter" class="select-ctrl" aria-label="Filter website">
+              <option value="ALL">All Sites &amp; Subdomains</option>
+              <option value="mbasofthub.com">mbasofthub.com</option>
+              <option value="dub.mbasofthub.com">dub.mbasofthub.com</option>
+              <option value="clip.mbasofthub.com">clip.mbasofthub.com</option>
+              <option value="pharmigo.mbasofthub.com">pharmigo.mbasofthub.com</option>
+              <option value="school.mbasofthub.com">school.mbasofthub.com</option>
+              <option value="restaurant.mbasofthub.com">restaurant.mbasofthub.com</option>
+              <option value="shopigo.mbasofthub.com">shopigo.mbasofthub.com</option>
+            </select>
+            <select id="visPollRate" class="select-ctrl" aria-label="Auto refresh rate">
+              <option value="5000">Auto-Live (5s)</option>
+              <option value="10000" selected>Auto-Live (10s)</option>
+              <option value="30000">Standard (30s)</option>
+              <option value="0">Manual Refresh</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-kpi">
+          <div class="card highlight-emerald">
+            <span class="kpi-label" style="display:flex;align-items:center;gap:6px"><span class="dot-pulse"></span> Watching Now (5m)</span>
+            <span id="visWatch5m" class="kpi-val" style="color:#34d399">0</span>
+            <span id="visWatch15mSub" class="kpi-sub">0 active in last 15 min</span>
+          </div>
+          <div class="card highlight-cyan">
+            <span class="kpi-label">Unique Visitors</span>
+            <span id="visUniqueRange" class="kpi-val" style="color:#38bdf8">0</span>
+            <span id="visTodaySub" class="kpi-sub">0 today · 0 all time</span>
+          </div>
+          <div class="card">
+            <span class="kpi-label">Total Page Views</span>
+            <span id="visViewsTotal" class="kpi-val">0</span>
+            <span id="visTodayViewsSub" class="kpi-sub">0 views today</span>
+          </div>
+          <div class="card highlight-violet">
+            <span class="kpi-label">Countries / Cities</span>
+            <span id="visCountriesVal" class="kpi-val" style="color:#c4b5fd">0</span>
+            <span id="visAvgTimeSub" class="kpi-sub">Avg time: 0s</span>
+          </div>
+          <div class="card">
+            <span class="kpi-label">Demo Link Requests</span>
+            <span id="visDemosTotal" class="kpi-val" style="color:#fbbf24">0</span>
+            <span id="visDemosPendingSub" class="kpi-sub">0 awaiting follow-up</span>
+          </div>
+        </div>
+
+        <div class="grid-2-eq">
+          <div class="card">
+            <div class="card-hdr">
+              <div>
+                <h3>Last 24h Hourly Visitor Pulse</h3>
+                <span class="kpi-sub">Live hourly views &amp; active visitors (UTC)</span>
+              </div>
+              <div class="chart-legend">
+                <span><i style="background:#38bdf8"></i>Views</span>
+                <span><i style="background:#10b981"></i>Visitors</span>
+              </div>
+            </div>
+            <div class="chart-wrap">
+              <svg id="svgHourlyPulse" class="chart" viewBox="0 0 600 195" aria-label="24h hourly traffic pulse"></svg>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hdr">
+              <div>
+                <h3>Multi-Day Traffic &amp; Shop Demos</h3>
+                <span class="kpi-sub">Animated spline comparing Views, Visitors &amp; Demo Requests</span>
+              </div>
+            </div>
+            <div class="chart-wrap">
+              <svg id="svgDailyTraffic" class="chart" viewBox="0 0 600 195" aria-label="Multi-day visitor graph"></svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2-eq">
+          <div class="card">
+            <div class="card-hdr">
+              <div>
+                <h3>Live Global Watchers Radar</h3>
+                <span class="kpi-sub">Where visitors are watching from right now</span>
+              </div>
+              <div class="chart-legend">
+                <span><i style="background:#10b981"></i>Live (5m)</span>
+                <span><i style="background:#38bdf8"></i>Recent</span>
+              </div>
+            </div>
+            <div class="geo-map-box">
+              <svg id="svgGeoMap" class="geo-svg" viewBox="0 0 720 340" aria-label="Global visitors radar map"></svg>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hdr">
+              <h3>Top Regions, Cities &amp; Devices</h3>
+              <span class="kpi-sub">Real-time geo + device distribution</span>
+            </div>
+            <div class="grid-2-eq" style="gap:12px">
+              <div id="visCountriesBox"></div>
+              <div id="visDevicesBox"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2-eq">
+          <div class="card">
+            <div class="card-hdr"><h3>Top Viewed Websites &amp; ERP Pages</h3></div>
+            <div id="visSitesBox"></div>
+          </div>
+          <div class="card">
+            <div class="card-hdr"><h3>Cities Watching &amp; Traffic Sources</h3></div>
+            <div class="grid-2-eq" style="gap:12px">
+              <div id="visCitiesBox"></div>
+              <div id="visReferrersBox"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <h3>Live Website Watchers &amp; Recent Visitors</h3>
+            <span id="visWatchersMeta" class="kpi-sub">Showing latest sessions</span>
+          </div>
+          <div tabindex="0" role="region" aria-label="Live Website Visitors Table" class="table-wrapper">
+            <table>
+              <thead>
+                <tr><th>Visitor IP &amp; Location</th><th>Status</th><th>Watching Website / Page</th><th>Product</th><th>Device &amp; Browser</th><th>Views &amp; Time</th><th>Referrer / Source</th></tr>
+              </thead>
+              <tbody id="tbodyWatchers"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: CUSTOM SHOP DEMO REQUESTS -->
+      <section id="view-demos" class="view-section hidden">
+        <div class="page-head">
+          <div>
+            <h2>Custom Shop Demo Requests &amp; 1-Month Trials</h2>
+            <p>Every customer requesting a shop demo link on Pharmigo, School, Restaurant, or Shoppigo appears here with one-click WhatsApp &amp; key controls.</p>
+          </div>
+          <select id="demoStatusFilter" class="select-ctrl" aria-label="Filter demo requests">
+            <option value="ALL">All Requests</option>
+            <option value="trial_active">1-Month Trial Active</option>
+            <option value="pending_approval">Pending Approval</option>
+            <option value="converted">Converted (Paid Key)</option>
+            <option value="revoked">Revoked</option>
+          </select>
+        </div>
+
+        <div class="card">
+          <div tabindex="0" role="region" aria-label="Shop Demo Requests Table" class="table-wrapper">
+            <table>
+              <thead>
+                <tr><th>Request &amp; Date</th><th>ERP</th><th>Owner &amp; Shop Name</th><th>WhatsApp &amp; City</th><th>Generated Shop Demo Link</th><th>Trial / Status</th><th>Controls</th></tr>
+              </thead>
+              <tbody id="tbodyDemoRequests"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -664,7 +966,7 @@
 
         <div class="card">
           <div class="card-hdr">
-            <h3>Cloud Registry of D:\school ERP &amp; POS Systems</h3>
+            <h3>Cloud Registry of ERP &amp; POS Systems</h3>
             <select id="legStatusFilter" class="select-ctrl" aria-label="Filter key status">
               <option value="ALL">All Statuses</option>
               <option value="active">Active Only</option>
@@ -673,7 +975,7 @@
           </div>
           <div tabindex="0" role="region" aria-labelledby="tbl-leg-cap" class="table-wrapper">
             <table>
-              <caption id="tbl-leg-cap" style="text-align:left;padding:8px 12px;color:var(--muted)">Issued D:\school software hardware keys</caption>
+              <caption id="tbl-leg-cap" style="text-align:left;padding:8px 12px;color:var(--muted)">Issued ERP software hardware keys</caption>
               <thead>
                 <tr><th>License Key</th><th>Product</th><th>Client</th><th>HWID8</th><th>Limits</th><th>Status</th><th>Duration &amp; Remaining</th><th>Controls</th></tr>
               </thead>
@@ -686,7 +988,7 @@
       <!-- VIEW: PAYMENTS & FUNNEL -->
       <section id="view-payments" class="view-section hidden">
         <div class="page-head">
-          <div><h2>Payments &amp; Conversion Funnel</h2><p>Combined Desktop V2 + Cloud SaaS + D:\school ERP revenue analytics</p></div>
+          <div><h2>Payments &amp; Conversion Funnel</h2><p>Combined Desktop V2 + Cloud SaaS + ERP revenue analytics</p></div>
         </div>
         <div class="grid-kpi">
           <div class="card"><span class="kpi-label">Revenue (Range)</span><span id="payRevVal" class="kpi-val">$0</span></div>
@@ -953,6 +1255,7 @@
   </dialog>
 
   <div id="toastBar" role="status" aria-live="polite"></div>
+  <div id="chartTooltip" role="tooltip"></div>
 
   <script>
     (() => {
@@ -1189,6 +1492,8 @@
         const pendingTab = document.querySelector('#saasStatusTabs .sub-tab[data-saas-st="PENDING"]');
         if (pendingTab) pendingTab.click();
       });
+      const btnJumpVis = document.getElementById('btnJumpVisitorsFromOv');
+      if (btnJumpVis) btnJumpVis.addEventListener('click', () => switchView('visitors'));
 
       // SaaS Sub-tabs keyboard & click (modern-web-guidance: tabs)
       const saasTabs = Array.from(document.querySelectorAll('#saasStatusTabs .sub-tab'));
@@ -1239,31 +1544,385 @@
         }
       });
 
+      const chartTipEl = document.getElementById('chartTooltip');
+      function showChartTip(ev, lines) {
+        if (!chartTipEl) return;
+        chartTipEl.replaceChildren();
+        lines.forEach((ln, idx) => {
+          const row = document.createElement('div');
+          if (idx === 0) row.style.fontWeight = '800';
+          row.textContent = ln;
+          chartTipEl.appendChild(row);
+        });
+        chartTipEl.style.left = `${Math.min(window.innerWidth - 210, ev.clientX + 14)}px`;
+        chartTipEl.style.top = `${Math.max(12, ev.clientY - 52)}px`;
+        chartTipEl.style.opacity = '1';
+      }
+      function hideChartTip() {
+        if (chartTipEl) chartTipEl.style.opacity = '0';
+      }
+      function countryFlag(code = '') {
+        const cc = String(code || '').trim().toUpperCase();
+        if (cc.length !== 2) return '🌐';
+        const c1 = cc.charCodeAt(0) + 127397;
+        const c2 = cc.charCodeAt(1) + 127397;
+        try { return String.fromCodePoint(c1, c2); } catch { return '🌐'; }
+      }
+      function fmtDuration(sec) {
+        const s = Math.max(0, Math.round(Number(sec || 0)));
+        if (s < 60) return `${s}s`;
+        const m = Math.floor(s / 60);
+        const rem = s % 60;
+        return rem ? `${m}m ${rem}s` : `${m}m`;
+      }
+      function fmtAgo(iso) {
+        if (!iso) return '-';
+        const diff = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+        if (diff < 60) return `${diff}s ago`;
+        if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+        if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+        return `${Math.floor(diff / 86400)}d ago`;
+      }
+      function smoothPath(pts) {
+        if (!pts.length) return '';
+        if (pts.length === 1) return `M ${pts[0][0]} ${pts[0][1]}`;
+        let d = `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const p0 = pts[i];
+          const p1 = pts[i + 1];
+          const cx = ((p0[0] + p1[0]) / 2).toFixed(1);
+          d += ` C ${cx} ${p0[1].toFixed(1)}, ${cx} ${p1[1].toFixed(1)}, ${p1[0].toFixed(1)} ${p1[1].toFixed(1)}`;
+        }
+        return d;
+      }
+
       function drawRevenueChart(series) {
         const svg = document.getElementById('svgRevenue');
+        if (!svg) return;
         svg.replaceChildren();
         if (!series || !series.length) return;
-        const W = 600, H = 175, pad = 16;
-        const maxVal = Math.max(10, ...series.map((d) => Number(d.amount_usd || 0)));
-        const pts = series.map((d, i) => {
-          const x = pad + (i / Math.max(1, series.length - 1)) * (W - pad * 2);
-          const y = H - pad - (Number(d.amount_usd || 0) / maxVal) * (H - pad * 2);
-          return [x, y];
-        });
         const NS = 'http://www.w3.org/2000/svg';
-        const poly = document.createElementNS(NS, 'polyline');
-        poly.setAttribute('fill', 'none');
-        poly.setAttribute('stroke', '#38bdf8');
-        poly.setAttribute('stroke-width', '2.5');
-        poly.setAttribute('points', pts.map((p) => p.join(',')).join(' '));
-        svg.appendChild(poly);
-        const last = pts[pts.length - 1];
-        const dot = document.createElementNS(NS, 'circle');
-        dot.setAttribute('cx', String(last[0]));
-        dot.setAttribute('cy', String(last[1]));
-        dot.setAttribute('r', '5');
-        dot.setAttribute('fill', '#10b981');
-        svg.appendChild(dot);
+        const W = 600, H = 195, padL = 34, padR = 14, padT = 16, padB = 26;
+        const maxVal = Math.max(10, ...series.map((d) => Number(d.amount_usd || 0)));
+
+        const defs = document.createElementNS(NS, 'defs');
+        const grad = document.createElementNS(NS, 'linearGradient');
+        grad.setAttribute('id', 'revGradFill');
+        grad.setAttribute('x1', '0'); grad.setAttribute('y1', '0'); grad.setAttribute('x2', '0'); grad.setAttribute('y2', '1');
+        const s1 = document.createElementNS(NS, 'stop'); s1.setAttribute('offset', '0%'); s1.setAttribute('stop-color', '#38bdf8'); s1.setAttribute('stop-opacity', '0.35');
+        const s2 = document.createElementNS(NS, 'stop'); s2.setAttribute('offset', '100%'); s2.setAttribute('stop-color', '#10b981'); s2.setAttribute('stop-opacity', '0.01');
+        grad.append(s1, s2);
+        defs.appendChild(grad);
+        svg.appendChild(defs);
+
+        for (let g = 0; g <= 3; g++) {
+          const gy = padT + (g / 3) * (H - padT - padB);
+          const line = document.createElementNS(NS, 'line');
+          line.setAttribute('x1', String(padL)); line.setAttribute('x2', String(W - padR));
+          line.setAttribute('y1', String(gy)); line.setAttribute('y2', String(gy));
+          line.setAttribute('stroke', 'rgba(148,163,184,0.14)'); line.setAttribute('stroke-dasharray', '3 4');
+          svg.appendChild(line);
+          const lbl = document.createElementNS(NS, 'text');
+          lbl.setAttribute('x', '2'); lbl.setAttribute('y', String(gy + 4));
+          lbl.setAttribute('fill', '#64748b'); lbl.setAttribute('font-size', '10');
+          lbl.textContent = `$${Math.round(maxVal * (1 - g / 3))}`;
+          svg.appendChild(lbl);
+        }
+
+        const pts = series.map((d, i) => {
+          const x = padL + (i / Math.max(1, series.length - 1)) * (W - padL - padR);
+          const y = H - padB - (Number(d.amount_usd || 0) / maxVal) * (H - padT - padB);
+          return [x, y, d];
+        });
+        const lineD = smoothPath(pts);
+        const areaD = `${lineD} L ${pts[pts.length - 1][0].toFixed(1)} ${H - padB} L ${pts[0][0].toFixed(1)} ${H - padB} Z`;
+
+        const area = document.createElementNS(NS, 'path');
+        area.setAttribute('d', areaD);
+        area.setAttribute('fill', 'url(#revGradFill)');
+        area.setAttribute('class', 'chart-area-anim');
+        svg.appendChild(area);
+
+        const path = document.createElementNS(NS, 'path');
+        path.setAttribute('d', lineD);
+        path.setAttribute('fill', 'none');
+        path.setAttribute('stroke', '#38bdf8');
+        path.setAttribute('stroke-width', '2.8');
+        path.setAttribute('stroke-linecap', 'round');
+        path.setAttribute('class', 'chart-path-anim');
+        svg.appendChild(path);
+
+        pts.forEach(([x, y, d], i) => {
+          const hit = document.createElementNS(NS, 'circle');
+          hit.setAttribute('cx', String(x)); hit.setAttribute('cy', String(y));
+          hit.setAttribute('r', i === pts.length - 1 ? '5' : '3.5');
+          hit.setAttribute('fill', i === pts.length - 1 ? '#10b981' : '#38bdf8');
+          hit.setAttribute('stroke', '#07090f'); hit.setAttribute('stroke-width', '1.5');
+          hit.style.cursor = 'pointer';
+          hit.addEventListener('pointerenter', (ev) => showChartTip(ev, [`${d.date}`, `Revenue: $${Number(d.amount_usd || 0).toFixed(2)}`]));
+          hit.addEventListener('pointerleave', hideChartTip);
+          svg.appendChild(hit);
+        });
+
+        const firstLbl = document.createElementNS(NS, 'text');
+        firstLbl.setAttribute('x', String(padL)); firstLbl.setAttribute('y', String(H - 6));
+        firstLbl.setAttribute('fill', '#64748b'); firstLbl.setAttribute('font-size', '10');
+        firstLbl.textContent = String(series[0].date || '').slice(5);
+        const lastLbl = document.createElementNS(NS, 'text');
+        lastLbl.setAttribute('x', String(W - padR)); lastLbl.setAttribute('y', String(H - 6));
+        lastLbl.setAttribute('fill', '#64748b'); lastLbl.setAttribute('font-size', '10');
+        lastLbl.setAttribute('text-anchor', 'end');
+        lastLbl.textContent = String(series[series.length - 1].date || '').slice(5);
+        svg.append(firstLbl, lastLbl);
+      }
+
+      function drawVisitorSplineChart(svgId, series) {
+        const svg = document.getElementById(svgId);
+        if (!svg) return;
+        svg.replaceChildren();
+        if (!series || !series.length) return;
+        const NS = 'http://www.w3.org/2000/svg';
+        const W = 600, H = 195, padL = 32, padR = 14, padT = 16, padB = 26;
+        const maxVal = Math.max(4, ...series.map((d) => Math.max(Number(d.views || 0), Number(d.visitors || 0))));
+
+        const defs = document.createElementNS(NS, 'defs');
+        const g1 = document.createElementNS(NS, 'linearGradient');
+        g1.setAttribute('id', `${svgId}_vGrad`); g1.setAttribute('x1', '0'); g1.setAttribute('y1', '0'); g1.setAttribute('x2', '0'); g1.setAttribute('y2', '1');
+        const st1 = document.createElementNS(NS, 'stop'); st1.setAttribute('offset', '0%'); st1.setAttribute('stop-color', '#38bdf8'); st1.setAttribute('stop-opacity', '0.32');
+        const st2 = document.createElementNS(NS, 'stop'); st2.setAttribute('offset', '100%'); st2.setAttribute('stop-color', '#38bdf8'); st2.setAttribute('stop-opacity', '0.01');
+        g1.append(st1, st2);
+        defs.appendChild(g1);
+        svg.appendChild(defs);
+
+        for (let g = 0; g <= 3; g++) {
+          const gy = padT + (g / 3) * (H - padT - padB);
+          const line = document.createElementNS(NS, 'line');
+          line.setAttribute('x1', String(padL)); line.setAttribute('x2', String(W - padR));
+          line.setAttribute('y1', String(gy)); line.setAttribute('y2', String(gy));
+          line.setAttribute('stroke', 'rgba(148,163,184,0.14)'); line.setAttribute('stroke-dasharray', '3 4');
+          svg.appendChild(line);
+          const lbl = document.createElementNS(NS, 'text');
+          lbl.setAttribute('x', '2'); lbl.setAttribute('y', String(gy + 4));
+          lbl.setAttribute('fill', '#64748b'); lbl.setAttribute('font-size', '10');
+          lbl.textContent = String(Math.round(maxVal * (1 - g / 3)));
+          svg.appendChild(lbl);
+        }
+
+        const viewPts = [];
+        const visPts = [];
+        const barW = Math.max(3, Math.min(12, ((W - padL - padR) / series.length) * 0.45));
+        series.forEach((d, i) => {
+          const x = padL + (i / Math.max(1, series.length - 1)) * (W - padL - padR);
+          const yV = H - padB - (Number(d.views || 0) / maxVal) * (H - padT - padB);
+          const yU = H - padB - (Number(d.visitors || 0) / maxVal) * (H - padT - padB);
+          viewPts.push([x, yV, d]);
+          visPts.push([x, yU, d]);
+
+          const dem = Number(d.demos || 0);
+          if (dem > 0) {
+            const bh = Math.max(6, (dem / maxVal) * (H - padT - padB));
+            const rect = document.createElementNS(NS, 'rect');
+            rect.setAttribute('x', String(x - barW / 2)); rect.setAttribute('y', String(H - padB - bh));
+            rect.setAttribute('width', String(barW)); rect.setAttribute('height', String(bh));
+            rect.setAttribute('rx', '3'); rect.setAttribute('fill', 'rgba(245, 158, 11, 0.75)');
+            rect.setAttribute('class', 'chart-bar-anim');
+            svg.appendChild(rect);
+          }
+        });
+
+        const viewPathD = smoothPath(viewPts);
+        const visPathD = smoothPath(visPts);
+        const areaD = `${viewPathD} L ${viewPts[viewPts.length - 1][0].toFixed(1)} ${H - padB} L ${viewPts[0][0].toFixed(1)} ${H - padB} Z`;
+
+        const area = document.createElementNS(NS, 'path');
+        area.setAttribute('d', areaD); area.setAttribute('fill', `url(#${svgId}_vGrad)`); area.setAttribute('class', 'chart-area-anim');
+        svg.appendChild(area);
+
+        const pViews = document.createElementNS(NS, 'path');
+        pViews.setAttribute('d', viewPathD); pViews.setAttribute('fill', 'none');
+        pViews.setAttribute('stroke', '#38bdf8'); pViews.setAttribute('stroke-width', '2.5');
+        pViews.setAttribute('class', 'chart-path-anim');
+        svg.appendChild(pViews);
+
+        const pVis = document.createElementNS(NS, 'path');
+        pVis.setAttribute('d', visPathD); pVis.setAttribute('fill', 'none');
+        pVis.setAttribute('stroke', '#10b981'); pVis.setAttribute('stroke-width', '2.5');
+        pVis.setAttribute('class', 'chart-path-anim');
+        svg.appendChild(pVis);
+
+        viewPts.forEach(([x, y, d]) => {
+          const dot = document.createElementNS(NS, 'circle');
+          dot.setAttribute('cx', String(x)); dot.setAttribute('cy', String(y)); dot.setAttribute('r', '4');
+          dot.setAttribute('fill', '#38bdf8'); dot.setAttribute('opacity', '0.85');
+          dot.style.cursor = 'pointer';
+          dot.addEventListener('pointerenter', (ev) => showChartTip(ev, [
+            `${d.date}`,
+            `Visitors: ${d.visitors || 0}  ·  Views: ${d.views || 0}`,
+            `Shop Demo Links: ${d.demos || 0}`,
+          ]));
+          dot.addEventListener('pointerleave', hideChartTip);
+          svg.appendChild(dot);
+        });
+
+        const l1 = document.createElementNS(NS, 'text');
+        l1.setAttribute('x', String(padL)); l1.setAttribute('y', String(H - 6));
+        l1.setAttribute('fill', '#64748b'); l1.setAttribute('font-size', '10');
+        l1.textContent = String(series[0].date || '').slice(5);
+        const l2 = document.createElementNS(NS, 'text');
+        l2.setAttribute('x', String(W - padR)); l2.setAttribute('y', String(H - 6));
+        l2.setAttribute('fill', '#64748b'); l2.setAttribute('font-size', '10'); l2.setAttribute('text-anchor', 'end');
+        l2.textContent = String(series[series.length - 1].date || '').slice(5);
+        svg.append(l1, l2);
+      }
+
+      function drawHourlyPulseChart(hourly) {
+        const svg = document.getElementById('svgHourlyPulse');
+        if (!svg) return;
+        svg.replaceChildren();
+        if (!hourly || !hourly.length) return;
+        const NS = 'http://www.w3.org/2000/svg';
+        const W = 600, H = 195, padL = 28, padR = 10, padT = 16, padB = 26;
+        const maxV = Math.max(4, ...hourly.map((h) => Number(h.views || 0)));
+        const plotW = W - padL - padR;
+        const bw = Math.max(6, (plotW / hourly.length) * 0.62);
+
+        const defs = document.createElementNS(NS, 'defs');
+        const gr = document.createElementNS(NS, 'linearGradient');
+        gr.setAttribute('id', 'hrBarGrad'); gr.setAttribute('x1', '0'); gr.setAttribute('y1', '0'); gr.setAttribute('x2', '0'); gr.setAttribute('y2', '1');
+        const c1 = document.createElementNS(NS, 'stop'); c1.setAttribute('offset', '0%'); c1.setAttribute('stop-color', '#38bdf8');
+        const c2 = document.createElementNS(NS, 'stop'); c2.setAttribute('offset', '100%'); c2.setAttribute('stop-color', '#6366f1');
+        gr.append(c1, c2);
+        defs.appendChild(gr);
+        svg.appendChild(defs);
+
+        hourly.forEach((h, i) => {
+          const x = padL + (i + 0.5) * (plotW / hourly.length) - bw / 2;
+          const barH = Math.max(3, (Number(h.views || 0) / maxV) * (H - padT - padB));
+          const y = H - padB - barH;
+          const r = document.createElementNS(NS, 'rect');
+          r.setAttribute('x', String(x)); r.setAttribute('y', String(y));
+          r.setAttribute('width', String(bw)); r.setAttribute('height', String(barH));
+          r.setAttribute('rx', '3'); r.setAttribute('fill', 'url(#hrBarGrad)');
+          r.setAttribute('class', 'chart-bar-anim');
+          r.style.animationDelay = `${Math.min(0.45, i * 0.015)}s`;
+          r.style.cursor = 'pointer';
+          r.addEventListener('pointerenter', (ev) => showChartTip(ev, [`${h.label} UTC`, `Views: ${h.views || 0} · Unique: ${h.visitors || 0}`]));
+          r.addEventListener('pointerleave', hideChartTip);
+          svg.appendChild(r);
+
+          if (i % 4 === 0 || i === hourly.length - 1) {
+            const tx = document.createElementNS(NS, 'text');
+            tx.setAttribute('x', String(x + bw / 2)); tx.setAttribute('y', String(H - 6));
+            tx.setAttribute('text-anchor', 'middle'); tx.setAttribute('fill', '#64748b'); tx.setAttribute('font-size', '9.5');
+            tx.textContent = h.label;
+            svg.appendChild(tx);
+          }
+        });
+      }
+
+      function drawGeoMap(cities, watchers) {
+        const svg = document.getElementById('svgGeoMap');
+        if (!svg) return;
+        svg.replaceChildren();
+        const NS = 'http://www.w3.org/2000/svg';
+
+        // Latitude / Longitude graticule lines
+        for (let lon = -120; lon <= 120; lon += 60) {
+          const x = ((lon + 180) / 360) * 720;
+          const ln = document.createElementNS(NS, 'line');
+          ln.setAttribute('x1', String(x)); ln.setAttribute('x2', String(x)); ln.setAttribute('y1', '0'); ln.setAttribute('y2', '340');
+          ln.setAttribute('stroke', 'rgba(148,163,184,0.09)');
+          svg.appendChild(ln);
+        }
+        for (let lat = -60; lat <= 60; lat += 30) {
+          const y = ((90 - lat) / 180) * 340;
+          const ln = document.createElementNS(NS, 'line');
+          ln.setAttribute('x1', '0'); ln.setAttribute('x2', '720'); ln.setAttribute('y1', String(y)); ln.setAttribute('y2', String(y));
+          ln.setAttribute('stroke', 'rgba(148,163,184,0.09)');
+          svg.appendChild(ln);
+        }
+        // Simplified continent silhouettes (Americas, Europe/Africa, Asia/Oceania)
+        const landmassPaths = [
+          'M 85 55 L 200 45 L 235 88 L 195 142 L 152 152 L 138 118 Z',
+          'M 186 168 L 238 175 L 258 228 L 222 308 L 195 292 L 185 210 Z',
+          'M 326 48 L 415 44 L 420 112 L 330 122 L 315 86 Z',
+          'M 325 130 L 415 132 L 435 198 L 392 276 L 352 260 L 322 182 Z',
+          'M 422 46 L 615 52 L 642 126 L 560 176 L 478 168 L 432 132 Z',
+          'M 555 215 L 645 222 L 652 280 L 570 282 Z',
+        ];
+        landmassPaths.forEach((d) => {
+          const p = document.createElementNS(NS, 'path');
+          p.setAttribute('d', d);
+          p.setAttribute('fill', 'rgba(56, 189, 248, 0.08)');
+          p.setAttribute('stroke', 'rgba(56, 189, 248, 0.24)');
+          p.setAttribute('stroke-width', '1');
+          svg.appendChild(p);
+        });
+
+        const FALLBACK_COORDS = {
+          PK: [30.37, 69.34], IN: [20.59, 78.96], AE: [23.42, 53.84], SA: [23.88, 45.07],
+          US: [37.09, -95.71], GB: [55.37, -3.43], CA: [56.13, -106.34], DE: [51.16, 10.45],
+          SG: [1.35, 103.82], AU: [-25.27, 133.77], MY: [4.21, 101.97], TR: [38.96, 35.24],
+        };
+        const points = (cities && cities.length ? cities : []).slice(0, 35);
+        points.forEach((pt) => {
+          let lat = Number(pt.latitude);
+          let lon = Number(pt.longitude);
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+            const fb = FALLBACK_COORDS[String(pt.country || 'PK').toUpperCase()] || FALLBACK_COORDS.PK;
+            lat = fb[0]; lon = fb[1];
+          }
+          const x = Math.max(12, Math.min(708, ((lon + 180) / 360) * 720));
+          const y = Math.max(12, Math.min(328, ((90 - lat) / 180) * 340));
+          const isLive = Number(pt.online || 0) > 0;
+          const color = isLive ? '#10b981' : '#38bdf8';
+
+          if (isLive) {
+            const ring = document.createElementNS(NS, 'circle');
+            ring.setAttribute('cx', String(x)); ring.setAttribute('cy', String(y)); ring.setAttribute('r', '11');
+            ring.setAttribute('fill', 'none'); ring.setAttribute('stroke', '#10b981'); ring.setAttribute('stroke-opacity', '0.55');
+            ring.setAttribute('stroke-width', '2');
+            const anim = document.createElementNS(NS, 'animate');
+            anim.setAttribute('attributeName', 'r'); anim.setAttribute('values', '5;18;5');
+            anim.setAttribute('dur', '2.2s'); anim.setAttribute('repeatCount', 'indefinite');
+            ring.appendChild(anim);
+            svg.appendChild(ring);
+          }
+
+          const dot = document.createElementNS(NS, 'circle');
+          dot.setAttribute('cx', String(x)); dot.setAttribute('cy', String(y));
+          dot.setAttribute('r', isLive ? '5.5' : '4');
+          dot.setAttribute('fill', color); dot.setAttribute('stroke', '#07090f'); dot.setAttribute('stroke-width', '1.5');
+          dot.style.cursor = 'pointer';
+          dot.addEventListener('pointerenter', (ev) => showChartTip(ev, [
+            `${countryFlag(pt.country)} ${pt.label || pt.country}`,
+            `Visitors: ${pt.visitors || 1} · Views: ${pt.views || 1}${isLive ? ' · 🟢 LIVE' : ''}`,
+          ]));
+          dot.addEventListener('pointerleave', hideChartTip);
+          svg.appendChild(dot);
+        });
+      }
+
+      function renderBarBreakdown(boxId, items, { emptyText = 'No data yet', fillClass = '' } = {}) {
+        const box = document.getElementById(boxId);
+        if (!box) return;
+        box.replaceChildren();
+        if (!items || !items.length) {
+          box.appendChild(el('div', 'kpi-sub', emptyText));
+          return;
+        }
+        const maxV = Math.max(1, ...items.map((x) => Number(x.val || 0)));
+        items.forEach((it) => {
+          const row = el('div', 'funnel-row');
+          const top = el('div', 'funnel-top');
+          top.append(el('span', '', it.label), el('strong', 'mono', it.right));
+          const track = el('div', 'bar-track');
+          const fill = el('div', `bar-fill ${fillClass}`.trim());
+          fill.style.width = `${Math.max(4, Math.min(100, Math.round((Number(it.val || 0) / maxV) * 100)))}%`;
+          track.appendChild(fill);
+          row.append(top, track);
+          box.appendChild(row);
+        });
       }
 
       async function doMachineAction(payload) {
@@ -1331,13 +1990,17 @@
         const product = document.getElementById('productFilter').value;
         const days = document.getElementById('daysRange').value;
         const q = document.getElementById('globalSearch').value.trim();
+        const visSiteEl = document.getElementById('visSiteFilter');
+        const visSite = visSiteEl ? visSiteEl.value : 'ALL';
 
-        const [ov, pay, mach, relData, legData] = await Promise.all([
+        const [ov, pay, mach, relData, legData, visData, demoData] = await Promise.all([
           apiFetch(`/api/v2/admin/dashboard/overview?product=${encodeURIComponent(product)}&days=${encodeURIComponent(days)}`),
           apiFetch(`/api/v2/admin/dashboard/payments?product=${encodeURIComponent(product)}&days=${encodeURIComponent(days)}`),
           apiFetch(`/api/v2/admin/machines?product=${encodeURIComponent(product)}&q=${encodeURIComponent(q)}`),
           apiFetch('/api/v2/admin/releases').catch(() => ({ releases: [] })),
           apiFetch(`/api/v2/admin/legacy-keys?product=${encodeURIComponent(product)}&q=${encodeURIComponent(q)}`).catch(() => ({ keys: [] })),
+          apiFetch(`/api/v2/admin/analytics/visitors?days=${encodeURIComponent(days)}&product=${encodeURIComponent(product)}&site=${encodeURIComponent(visSite)}`).catch(() => null),
+          apiFetch(`/api/v2/admin/demo-requests?product=${encodeURIComponent(product)}&q=${encodeURIComponent(q)}`).catch(() => ({ requests: [] })),
         ]);
 
         // Overview KPIs
@@ -1356,7 +2019,34 @@
         document.getElementById('kpiLegacyKeys').textContent = ov.kpis.legacy_keys_total || 0;
         const onDesk = Number(ov.kpis.online_desktop || 0);
         const onSaas = Number(ov.kpis.online_saas || 0);
-        document.getElementById('onlineNowText').textContent = `${ov.kpis.online_now || 0} online (${onDesk} PC · ${onSaas} SaaS)`;
+        const vSum = (visData && visData.summary) || {};
+        const watchNow5m = Number(vSum.watching_now_5m || 0);
+        document.getElementById('onlineNowText').textContent = `${watchNow5m} web live · ${ov.kpis.online_now || 0} app (${onDesk} PC · ${onSaas} SaaS)`;
+
+        const setTxt = (id, v) => { const n = document.getElementById(id); if (n) n.textContent = String(v); };
+        setTxt('kpiWatchNow', watchNow5m);
+        setTxt('kpiWatchSub', `Active in 5m · ${vSum.watching_now_15m || 0} in 15m`);
+        setTxt('kpiVisitorsTotal', (vSum.unique_visitors || 0).toLocaleString());
+        setTxt('kpiViewsSub', `${(vSum.total_page_views || 0).toLocaleString()} views · ${vSum.today_visitors || 0} today`);
+        setTxt('kpiCountriesCount', vSum.countries_count || 0);
+        setTxt('kpiTopCountrySub', `Avg stay: ${fmtDuration(vSum.avg_duration_sec || 0)}`);
+        const demoRowsAll = (demoData && demoData.requests) || [];
+        const demoFilterVal = (document.getElementById('demoStatusFilter')?.value || 'ALL');
+        const demoFiltered = demoRowsAll.filter((d) => demoFilterVal === 'ALL' || d.status === demoFilterVal);
+        const pendingDemos = demoRowsAll.filter((d) => d.status === 'pending_approval').length;
+        setTxt('kpiDemoReqs', demoRowsAll.length);
+        setTxt('kpiDemoSub', `${pendingDemos} pending · ${demoRowsAll.filter((d) => d.status === 'trial_active').length} trial active`);
+
+        const liveBadgeEl = document.getElementById('navLiveWatchBadge');
+        if (liveBadgeEl) {
+          liveBadgeEl.textContent = `${watchNow5m} live`;
+          liveBadgeEl.className = watchNow5m > 0 ? 'nav-badge warn' : 'nav-badge';
+        }
+        const demoBadgeEl = document.getElementById('navDemoReqBadge');
+        if (demoBadgeEl) {
+          demoBadgeEl.textContent = String(pendingDemos > 0 ? pendingDemos : demoRowsAll.length);
+          demoBadgeEl.className = pendingDemos > 0 ? 'nav-badge warn' : 'nav-badge';
+        }
 
         // Render Live Web Trials (Per-IP 1-Month Geo Telemetry)
         const locMetaEl = document.getElementById('webTrialLocMeta');
@@ -1446,6 +2136,184 @@
         const seriesSum = (ov.revenue_series || []).reduce((a, b) => a + Number(b.amount_usd || 0), 0);
         document.getElementById('revCurveTotal').textContent = `$${seriesSum.toLocaleString()}`;
         drawRevenueChart(ov.revenue_series || []);
+        drawVisitorSplineChart('svgVisitorsOverview', (visData && visData.daily_series) || []);
+
+        renderBarBreakdown('ovTopSitesBox', ((visData && visData.by_site) || []).slice(0, 6).map((s) => ({
+          label: s.target, val: s.views, right: `${s.views} (${s.visitors}u)`,
+        })), { emptyText: 'Waiting for first tracked website visit...' });
+
+        renderBarBreakdown('ovTopCountriesBox', ((visData && visData.by_country) || []).slice(0, 6).map((c) => ({
+          label: `${countryFlag(c.country)} ${c.country}${c.online ? ` (🟢 ${c.online})` : ''}`,
+          val: c.visitors, right: `${c.visitors} · ${c.views}v`,
+        })), { emptyText: 'No visitor countries recorded yet.', fillClass: 'bar-fill-emerald' });
+
+        // Live Visitors View Population
+        if (visData) {
+          setTxt('visWatch5m', watchNow5m);
+          setTxt('visWatch15mSub', `${vSum.watching_now_15m || 0} watching in last 15 min`);
+          setTxt('visUniqueRange', (vSum.unique_visitors || 0).toLocaleString());
+          setTxt('visTodaySub', `${vSum.today_visitors || 0} today · ${(vSum.all_time_visitors || 0).toLocaleString()} all time`);
+          setTxt('visViewsTotal', (vSum.total_page_views || 0).toLocaleString());
+          setTxt('visTodayViewsSub', `${vSum.today_views || 0} page views today`);
+          setTxt('visCountriesVal', `${vSum.countries_count || 0}`);
+          setTxt('visAvgTimeSub', `Avg stay: ${fmtDuration(vSum.avg_duration_sec || 0)}`);
+          setTxt('visDemosTotal', vSum.demo_requests_total || demoRowsAll.length);
+          setTxt('visDemosPendingSub', `${vSum.demo_requests_pending || pendingDemos} pending follow-up`);
+
+          drawHourlyPulseChart(visData.hourly_series || []);
+          drawVisitorSplineChart('svgDailyTraffic', visData.daily_series || []);
+          drawGeoMap(visData.by_city || [], visData.live_watchers || []);
+
+          renderBarBreakdown('visCountriesBox', (visData.by_country || []).slice(0, 8).map((c) => ({
+            label: `${countryFlag(c.country)} ${c.country}${c.online ? ` · 🟢${c.online}` : ''}`,
+            val: c.visitors, right: `${c.visitors} (${c.views}v)`,
+          })), { emptyText: 'No countries yet', fillClass: 'bar-fill-emerald' });
+
+          renderBarBreakdown('visDevicesBox', [
+            ...(visData.by_device || []).map((d) => ({ label: `📱 ${d.name}`, val: d.count, right: `${d.count}` })),
+            ...(visData.by_browser || []).slice(0, 4).map((b) => ({ label: `🌐 ${b.name}`, val: b.count, right: `${b.count}` })),
+          ], { emptyText: 'No device telemetry yet', fillClass: 'bar-fill-amber' });
+
+          renderBarBreakdown('visSitesBox', (visData.by_site || []).slice(0, 10).map((s) => ({
+            label: s.target, val: s.views, right: `${s.views} views · ${s.visitors} vis`,
+          })), { emptyText: 'No page views recorded yet' });
+
+          renderBarBreakdown('visCitiesBox', (visData.by_city || []).slice(0, 8).map((c) => ({
+            label: `${countryFlag(c.country)} ${c.city || c.region || 'City'}`,
+            val: c.visitors, right: `${c.online ? '🟢' : ''}${c.visitors}`,
+          })), { emptyText: 'No cities yet', fillClass: 'bar-fill-emerald' });
+
+          renderBarBreakdown('visReferrersBox', (visData.by_referrer || []).slice(0, 8).map((r) => ({
+            label: r.name, val: r.count, right: `${r.count}`,
+          })), { emptyText: 'Direct traffic only', fillClass: 'bar-fill-red' });
+
+          const tbW = document.getElementById('tbodyWatchers');
+          if (tbW) {
+            tbW.replaceChildren();
+            (visData.live_watchers || []).forEach((w) => {
+              const tr = el('tr');
+              const thIp = el('th', '', null);
+              thIp.appendChild(el('div', 'mono', `${w.online_5m ? '🟢 ' : ''}${w.ip_address || '—'}`));
+              thIp.appendChild(el('div', 'tl-meta', `${countryFlag(w.country)} ${w.location || w.country || 'Unknown'}${w.isp ? ' · ' + w.isp : ''}`));
+              tr.appendChild(thIp);
+
+              const tdSt = el('td', '', null, 'Status');
+              tdSt.appendChild(el('span', `tag ${w.online_5m ? 'tag-active' : (w.online_15m ? 'tag-trial' : 'tag-unactivated')}`, w.online_5m ? 'WATCHING NOW' : fmtAgo(w.last_seen_at)));
+              tr.appendChild(tdSt);
+
+              const tdSite = el('td', '', null, 'Page');
+              tdSite.appendChild(el('div', 'mono', `${w.last_site || 'mbasofthub.com'}${w.last_path || '/'}`));
+              if (w.timezone) tdSite.appendChild(el('div', 'tl-meta', `TZ: ${w.timezone}`));
+              tr.appendChild(tdSite);
+
+              const tdPr = el('td', '', null, 'Product');
+              tdPr.appendChild(el('span', 'tag tag-prod', w.last_product || 'HUB'));
+              tr.appendChild(tdPr);
+
+              tr.appendChild(el('td', '', `${w.device_type || 'Desktop'} · ${w.os || ''} / ${w.browser || ''}`, 'Device'));
+              tr.appendChild(el('td', 'mono', `${w.page_views || 1} views · ${fmtDuration(w.session_seconds || 0)}`, 'Activity'));
+              tr.appendChild(el('td', '', w.ref_host || 'Direct', 'Source'));
+              tbW.appendChild(tr);
+            });
+            if (!tbW.childElementCount) {
+              const eTr = el('tr');
+              const td = el('td', 'kpi-sub', 'No website visitor telemetry yet. Telemetry begins immediately as users open mbasofthub.com pages.');
+              td.colSpan = 7; eTr.appendChild(td); tbW.appendChild(eTr);
+            }
+          }
+          setTxt('visWatchersMeta', `Showing ${(visData.live_watchers || []).length} recent visitors · ${watchNow5m} live in last 5 min`);
+        }
+
+        // Custom Shop Demo Requests Table
+        const tbDem = document.getElementById('tbodyDemoRequests');
+        if (tbDem) {
+          tbDem.replaceChildren();
+          demoFiltered.forEach((d) => {
+            const tr = el('tr');
+            const thReq = el('th', '', d.request_code);
+            thReq.appendChild(el('div', 'tl-meta', fmtDateTime(d.created_at)));
+            tr.appendChild(thReq);
+
+            const tdP = el('td', '', null, 'ERP');
+            tdP.appendChild(el('span', 'tag tag-prod', d.product_code || 'PHM'));
+            tr.appendChild(tdP);
+
+            const tdWho = el('td', '', null, 'Owner & Shop');
+            tdWho.appendChild(el('div', '', d.shop_name || '-'));
+            tdWho.appendChild(el('div', 'kpi-sub', `${d.owner_name || '-'}${d.plan_interest ? ' · ' + d.plan_interest : ''}`));
+            tr.appendChild(tdWho);
+
+            const tdCon = el('td', '', null, 'Contact');
+            tdCon.appendChild(el('div', 'mono', d.phone || '-'));
+            tdCon.appendChild(el('div', 'kpi-sub', `${countryFlag(d.country)} ${[d.city, d.country].filter(Boolean).join(', ') || '-'}`));
+            tr.appendChild(tdCon);
+
+            const tdUrl = el('td', '', null, 'Shop Demo Link');
+            const urlA = document.createElement('a');
+            urlA.href = d.demo_url; urlA.target = '_blank'; urlA.rel = 'noopener noreferrer';
+            urlA.className = 'mono'; urlA.style.color = '#38bdf8'; urlA.style.textDecoration = 'underline';
+            urlA.textContent = d.demo_domain || d.demo_url;
+            tdUrl.appendChild(urlA);
+            const bCp = el('button', 'btn btn-sm', 'Copy Link');
+            bCp.type = 'button'; bCp.style.marginLeft = '6px';
+            bCp.addEventListener('click', (ev) => copyWithFeedback(ev.currentTarget, d.demo_url || '', 'Copy Link'));
+            tdUrl.appendChild(bCp);
+            tr.appendChild(tdUrl);
+
+            const tdSt = el('td', '', null, 'Status');
+            tdSt.appendChild(el('span', `tag tag-${d.status || 'pending_approval'}`, d.status || 'pending'));
+            if (d.trial_expires_at) tdSt.appendChild(el('div', 'tl-meta', `Exp: ${fmtDateTime(d.trial_expires_at)}`));
+            tr.appendChild(tdSt);
+
+            const tdAct = el('td', '', null, 'Controls');
+            const runDemoAct = async (payload, showModal = false) => {
+              try {
+                const res = await apiFetch('/api/v2/admin/demo-requests/action', { method: 'POST', body: JSON.stringify(payload) });
+                await refreshAll();
+                showToast(res.message || 'Demo request updated.');
+                if (showModal && res.licenseKey) {
+                  showGeneratedKeyModal({
+                    title: 'Shop SaaS Key Issued & Active',
+                    meta: `Shop: ${d.shop_name} · Link: ${d.demo_domain}`,
+                    key: res.licenseKey,
+                    waMsg:
+                      `Assalam-o-Alaikum ${d.owner_name || ''},\n` +
+                      `Your custom shop portal for *${d.shop_name}* (${d.product_code}) is now ACTIVE!\n\n` +
+                      `Shop Portal Link:\n${d.demo_url}\n\nCloud Key: ${res.licenseKey}\nWhatsApp Support: +1 470 685 7449`,
+                  });
+                }
+              } catch (err) {
+                showToast(err.message || 'Action failed.', true);
+              }
+            };
+            const bTrD = el('button', 'btn btn-sm', '30d Trial');
+            bTrD.type = 'button';
+            bTrD.addEventListener('click', () => runDemoAct({ action: 'approve_trial', id: d.id }));
+            const bKeyD = el('button', 'btn btn-sm btn-emerald', '$5 / $120 Key');
+            bKeyD.type = 'button'; bKeyD.style.marginLeft = '4px';
+            bKeyD.addEventListener('click', () => openSaasModal({ domain: d.demo_domain, productCode: d.product_code, clientName: d.shop_name, branches: 10, counters: 5 }));
+            const bWaD = el('button', 'btn btn-sm btn-cyan', 'WA');
+            bWaD.type = 'button'; bWaD.style.marginLeft = '4px';
+            bWaD.addEventListener('click', () => {
+              const msg = encodeURIComponent(
+                `Assalam-o-Alaikum ${d.owner_name || ''}! Here is your custom ${d.product_code} portal link for ${d.shop_name}:\n${d.demo_url}\n\nNeed any help setting up? Reply here!`
+              );
+              const digits = String(d.phone || '').replace(/[^0-9]/g, '');
+              window.open(digits ? `https://wa.me/${digits}?text=${msg}` : `https://wa.me/14706857449?text=${msg}`, '_blank', 'noopener');
+            });
+            const bDelD = el('button', 'btn btn-sm btn-danger', 'Del');
+            bDelD.type = 'button'; bDelD.style.marginLeft = '4px';
+            bDelD.addEventListener('click', () => runDemoAct({ action: 'delete', id: d.id }));
+            tdAct.append(bTrD, bKeyD, bWaD, bDelD);
+            tr.appendChild(tdAct);
+            tbDem.appendChild(tr);
+          });
+          if (!tbDem.childElementCount) {
+            const eTr = el('tr');
+            const td = el('td', 'kpi-sub', 'No custom shop demo requests yet. Requests from /pharmigo, /school, /restaurant & /shoppigo appear here automatically.');
+            td.colSpan = 7; eTr.appendChild(td); tbDem.appendChild(eTr);
+          }
+        }
 
         const pct = ov.trial_conversion.conversion_pct || 0;
         const circ = 2 * Math.PI * 50;
@@ -2038,19 +2906,32 @@
       document.getElementById('productFilter').addEventListener('change', refreshAll);
       document.getElementById('daysRange').addEventListener('change', refreshAll);
       document.getElementById('globalSearch').addEventListener('input', refreshAll);
+      const visSiteElCtrl = document.getElementById('visSiteFilter');
+      if (visSiteElCtrl) visSiteElCtrl.addEventListener('change', refreshAll);
+      const demoStElCtrl = document.getElementById('demoStatusFilter');
+      if (demoStElCtrl) demoStElCtrl.addEventListener('change', refreshAll);
+
+      let livePollTimer = null;
+      function scheduleLivePoll() {
+        clearInterval(livePollTimer);
+        const rateEl = document.getElementById('visPollRate');
+        const ms = rateEl ? Number(rateEl.value || 10000) : 15000;
+        if (ms <= 0) return;
+        livePollTimer = setInterval(() => {
+          if (document.visibilityState === 'visible' && adminToken && !dlgLogin.open && !dlgSaas.open && !dlgIssue.open) {
+            refreshAll().catch(() => {});
+          }
+        }, ms);
+      }
+      const visPollCtrl = document.getElementById('visPollRate');
+      if (visPollCtrl) visPollCtrl.addEventListener('change', scheduleLivePoll);
 
       if (!adminToken) {
         dlgLogin.showModal();
       } else {
         refreshAll().catch(() => dlgLogin.showModal());
       }
-
-      // Live tracking auto-refresh every 30s when Admin dashboard is active & visible
-      setInterval(() => {
-        if (document.visibilityState === 'visible' && adminToken && !dlgLogin.open && !dlgSaas.open && !dlgIssue.open) {
-          refreshAll().catch(() => {});
-        }
-      }, 30000);
+      scheduleLivePoll();
     })();
   </script>
 </body>
