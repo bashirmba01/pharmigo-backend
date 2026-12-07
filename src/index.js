@@ -21,7 +21,10 @@ const PORT = process.env.PORT || 4001;
 const JWT_SECRET = process.env.JWT_SECRET || 'pharmigo_mba_secret_key_2026_secure';
 
 // Middlewares
-app.use(cors({ origin: '*' }));
+app.use(cors({
+  origin: (origin, cb) => cb(null, origin || true),
+  credentials: true,
+}));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
@@ -70,6 +73,22 @@ function normalizeTenant(raw) {
 
 function getTenantFromReq(req) {
   const raw = req.query?.tenant || req.query?.domain || req.headers['x-tenant-id'] || '';
+  return normalizeTenant(raw);
+}
+
+function resolveTenantId(req, fallback = 'pharmigo.mbasofthub.com') {
+  const raw =
+    req?.query?.tenant ||
+    req?.query?.tenant_id ||
+    req?.query?.domain ||
+    req?.headers?.['x-tenant-domain'] ||
+    req?.headers?.['x-tenant-id'] ||
+    req?.body?.tenant_id ||
+    '';
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!clean || clean === 'default' || clean === 'null' || clean === 'undefined') {
+    return normalizeTenant(fallback);
+  }
   return normalizeTenant(raw);
 }
 
