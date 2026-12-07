@@ -4,43 +4,63 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230ea5e9'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' font-family='sans-serif' font-weight='800' font-size='24' fill='%23fff'%3EMBA%3C/text%3E%3C/svg%3E" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23bdf246'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' font-family='sans-serif' font-weight='900' font-size='22' fill='%230c140e'%3EMBA%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <title>MBA SoftHub — Command Center (SaaS Approvals, HWID &amp; Keygen Suite)</title>
   <style>
     :root {
       color-scheme: light dark;
-      --bg: #07090f;
-      --panel: #0e131e;
-      --panel-2: #141b2a;
-      --border: #202a3d;
-      --border-strong: #2e3c57;
-      --text: #f3f6fc;
-      --muted: #8b98b2;
+      --bg: #080b10;
+      --panel: #0f141d;
+      --panel-2: #151c28;
+      --panel-elev: rgba(18, 24, 36, 0.88);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #f3f6fb;
+      --muted: #8b9bb4;
       --accent: #ef4444;
       --accent-2: #38bdf8;
+      --lime: #bdf246;
+      --lime-ink: #0c140d;
+      --forest: #14452f;
       --emerald: #10b981;
       --amber: #f59e0b;
       --violet: #8b5cf6;
-      --radius: 13px;
-      --font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --radius: 18px;
+      --font: "Plus Jakarta Sans", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
       --mono: "JetBrains Mono", Consolas, ui-monospace, monospace;
       --scroll-track: #0b101a;
       --scroll-thumb: #2b3852;
-      accent-color: #38bdf8;
+      --card-shadow: 0 10px 30px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      --capsule-track: rgba(255, 255, 255, 0.06);
+      --wallet-grad: linear-gradient(142deg, #10392b 0%, #165e44 48%, #a3e635 135%);
+      --wallet-text: #f8fafc;
+      --wallet-muted: rgba(236, 253, 245, 0.78);
+      --live-card-bg: linear-gradient(155deg, #13402f 0%, #0b241c 100%);
+      accent-color: #bdf246;
       scrollbar-color: var(--scroll-thumb) var(--scroll-track);
     }
     html[data-theme="dark"] { color-scheme: dark; }
     html[data-theme="light"] {
       color-scheme: light;
-      --bg: #eef2f8;
+      --bg: #f3f5f1;
       --panel: #ffffff;
-      --panel-2: #f6f8fc;
-      --border: #d8e1ee;
-      --border-strong: #c0cde0;
-      --text: #0f172a;
-      --muted: #5a677d;
-      --scroll-track: #e6ecf5;
-      --scroll-thumb: #9fb0c9;
+      --panel-2: #f6f8f4;
+      --panel-elev: rgba(255, 255, 255, 0.94);
+      --border: #e2e7df;
+      --border-strong: #c8d2c3;
+      --text: #111815;
+      --muted: #627068;
+      --scroll-track: #e9ede6;
+      --scroll-thumb: #b7c2b3;
+      --card-shadow: 0 4px 18px rgba(17, 24, 21, 0.05), 0 1px 2px rgba(17, 24, 21, 0.04);
+      --capsule-track: #ecefe9;
+      --wallet-grad: linear-gradient(142deg, #fde047 0%, #c6f357 48%, #4ade80 120%);
+      --wallet-text: #0d1610;
+      --wallet-muted: rgba(13, 22, 16, 0.72);
+      --live-card-bg: linear-gradient(155deg, #174937 0%, #0d2b20 100%);
     }
     @supports not (scrollbar-color: auto) {
       * { scrollbar-width: auto; }
@@ -52,130 +72,250 @@
     body {
       margin: 0;
       font-family: var(--font);
+      font-variant-numeric: tabular-nums;
       background:
-        radial-gradient(ellipse 900px 420px at 18% -10%, rgba(56, 189, 248, 0.08), transparent 70%),
-        radial-gradient(ellipse 800px 420px at 88% -8%, rgba(139, 92, 246, 0.08), transparent 70%),
+        radial-gradient(ellipse 920px 440px at 14% -8%, rgba(189, 242, 70, 0.07), transparent 68%),
+        radial-gradient(ellipse 840px 440px at 88% -6%, rgba(16, 185, 129, 0.08), transparent 68%),
         var(--bg);
       color: var(--text);
       min-height: 100vh;
       display: grid;
-      grid-template-columns: 256px minmax(0, 1fr);
+      grid-template-columns: 262px minmax(0, 1fr);
     }
 
-    /* Sidebar */
+    /* Sidebar (Tokari + Horalo Studio Rail) */
     aside.sidebar {
       background: var(--panel);
       border-right: 1px solid var(--border);
-      padding: 18px 14px;
+      padding: 18px 14px 14px;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 14px;
       position: sticky;
       top: 0;
       height: 100vh;
       overflow-y: auto;
     }
-    .brand { display: flex; align-items: center; gap: 11px; padding: 4px 6px; }
+    .brand { display: flex; align-items: center; gap: 11px; padding: 2px 6px; }
     .brand-logo {
-      width: 38px; height: 38px; border-radius: 10px;
-      background: linear-gradient(135deg, #0ea5e9, #6366f1 60%, #ec4899);
-      display: grid; place-items: center; font-weight: 900; font-size: 13px; color: #fff; flex-shrink: 0;
-      box-shadow: 0 8px 20px rgba(14, 165, 233, 0.25);
+      width: 38px; height: 38px; border-radius: 12px;
+      background: linear-gradient(135deg, #bdf246, #10b981 62%, #0284c7);
+      display: grid; place-items: center; font-weight: 900; font-size: 12.5px; color: #09120b; flex-shrink: 0;
+      box-shadow: 0 8px 20px rgba(189, 242, 70, 0.25);
     }
-    .brand h1 { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: -0.01em; }
-    .brand small { display: block; font-size: 11px; color: var(--muted); }
+    .brand h1 { margin: 0; font-size: 15.5px; font-weight: 800; letter-spacing: -0.02em; }
+    .brand small { display: block; font-size: 11px; color: var(--muted); font-weight: 500; }
+    .ws-pill {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 9px 11px; border-radius: 13px; background: var(--panel-2);
+      border: 1px solid var(--border);
+    }
+    .ws-pill-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .ws-avatar {
+      width: 28px; height: 28px; border-radius: 8px; background: #14452f; color: #bdf246;
+      display: grid; place-items: center; font-size: 11px; font-weight: 800; flex-shrink: 0;
+    }
+    .ws-title { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ws-sub { font-size: 10px; color: var(--muted); }
     .nav-group-lbl {
       font-size: 10px; letter-spacing: 0.09em; text-transform: uppercase;
-      color: var(--muted); padding: 0 10px 4px; font-weight: 700;
+      color: var(--muted); padding: 2px 10px 4px; font-weight: 700;
     }
     .nav-btn {
       width: 100%; background: transparent; border: 1px solid transparent; color: var(--muted);
-      text-align: left; padding: 9px 11px; border-radius: 9px; cursor: pointer;
-      font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      margin-bottom: 3px; transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+      text-align: left; padding: 9px 11px; border-radius: 12px; cursor: pointer;
+      font-size: 12.8px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 3px; transition: background-color 0.16s, border-color 0.16s, color 0.16s, transform 0.14s;
     }
-    .nav-btn:hover { background: var(--panel-2); color: var(--text); }
+    .nav-main { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+    .nav-ico { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.8; }
+    .nav-btn:hover { background: var(--panel-2); color: var(--text); transform: translateX(2px); }
     .nav-btn[aria-current="page"] {
-      background: rgba(56, 189, 248, 0.13);
-      color: var(--text);
-      border-color: rgba(56, 189, 248, 0.36);
+      background: var(--lime);
+      color: var(--lime-ink);
+      border-color: rgba(189, 242, 70, 0.7);
+      font-weight: 800;
+      box-shadow: 0 6px 18px rgba(189, 242, 70, 0.22);
+    }
+    .nav-btn[aria-current="page"] .nav-ico { opacity: 1; }
+    .nav-btn[aria-current="page"] .nav-badge {
+      background: rgba(12, 20, 13, 0.14);
+      border-color: rgba(12, 20, 13, 0.22);
+      color: #0c140d;
     }
     .nav-badge {
       background: var(--panel-2); border: 1px solid var(--border-strong); color: var(--text);
-      font-size: 10px; font-weight: 800; padding: 1px 7px; border-radius: 99px;
+      font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 99px;
     }
     .nav-badge.warn { background: var(--amber); border-color: #fbbf24; color: #111827; }
     .nav-badge.red { background: var(--accent); border-color: #f87171; color: #fff; }
 
+    /* Bottom Sidebar Pool Wallet Card (Tokari signature) */
+    .side-wallet {
+      background: linear-gradient(155deg, #121916 0%, #0c1110 100%);
+      color: #f8fafc;
+      border: 1px solid rgba(189, 242, 70, 0.22);
+      border-radius: 16px;
+      padding: 13px;
+      cursor: pointer;
+      display: flex; flex-direction: column; gap: 8px;
+      transition: transform 0.16s, border-color 0.16s;
+    }
+    .side-wallet:hover { transform: translateY(-2px); border-color: rgba(189, 242, 70, 0.55); }
+    .side-wallet-top { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: #9ca3af; font-weight: 600; }
+    .side-wallet-val { font-size: 19px; font-weight: 800; letter-spacing: -0.02em; color: #ffffff; }
+    .side-wallet-track { height: 5px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; }
+    .side-wallet-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #bdf246, #34d399); width: 78%; transition: width 0.6s ease; }
+
     /* Topbar & Workspace */
     main.workspace { display: flex; flex-direction: column; min-width: 0; }
     header.topbar {
-      background: var(--panel); border-bottom: 1px solid var(--border);
-      padding: 12px 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+      background: var(--panel-elev);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+      padding: 11px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
       position: sticky; top: 0; z-index: 12;
     }
-    .search-input {
-      flex: 1 1 240px; min-width: 180px; background: var(--bg); color: var(--text);
-      border: 1px solid var(--border); border-radius: 9px; padding: 8px 12px; font-size: 13px;
+    .search-shell {
+      position: relative; flex: 1 1 260px; min-width: 200px; display: flex; align-items: center;
     }
-    .search-input:focus { outline: 2px solid rgba(56, 189, 248, 0.45); border-color: var(--accent-2); }
+    .search-input {
+      width: 100%; background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 12px; padding: 9px 48px 9px 34px; font-size: 13px;
+      font-family: inherit;
+    }
+    .search-shell svg { position: absolute; left: 11px; width: 15px; height: 15px; color: var(--muted); pointer-events: none; }
+    .kbd-hint {
+      position: absolute; right: 10px; font-family: var(--mono); font-size: 10px; font-weight: 700;
+      padding: 2px 6px; border-radius: 6px; background: var(--panel); border: 1px solid var(--border); color: var(--muted);
+      pointer-events: none;
+    }
+    .search-input:focus { outline: 2px solid rgba(189, 242, 70, 0.38); border-color: var(--lime); }
     .select-ctrl {
-      background: var(--bg); color: var(--text); border: 1px solid var(--border);
-      border-radius: 9px; padding: 8px 10px; font-size: 12px; font-weight: 600;
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 11px; padding: 8px 11px; font-size: 12px; font-weight: 600; font-family: inherit;
     }
     .pill-live {
-      display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 99px;
-      font-size: 12px; font-weight: 700; background: rgba(16, 185, 129, 0.12);
-      border: 1px solid rgba(16, 185, 129, 0.35); color: #34d399;
+      display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 99px;
+      font-size: 12px; font-weight: 700; background: rgba(16, 185, 129, 0.13);
+      border: 1px solid rgba(16, 185, 129, 0.35); color: #10b981;
     }
     .dot-pulse { width: 8px; height: 8px; border-radius: 50%; background: #10b981; display: inline-block; }
     .btn {
       border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
-      padding: 8px 12px; border-radius: 9px; font-size: 12px; font-weight: 700; cursor: pointer;
-      display: inline-flex; align-items: center; gap: 5px; transition: border-color 0.15s, background-color 0.15s;
+      padding: 8px 13px; border-radius: 11px; font-size: 12px; font-weight: 700; cursor: pointer; font-family: inherit;
+      display: inline-flex; align-items: center; gap: 6px; transition: border-color 0.15s, background-color 0.15s, transform 0.12s;
     }
-    .btn:hover:not(:disabled) { border-color: var(--accent-2); }
+    .btn:hover:not(:disabled) { border-color: var(--border-strong); transform: translateY(-1px); }
     .btn:disabled { opacity: 0.42; cursor: not-allowed; }
-    .btn-primary { background: linear-gradient(135deg, #ef4444, #dc2626); border-color: #f87171; color: #fff; }
-    .btn-primary:hover:not(:disabled) { background: #dc2626; }
+    .btn-primary { background: linear-gradient(135deg, #14452f, #0d2b1f); border-color: rgba(189, 242, 70, 0.45); color: #f8fafc; }
+    .btn-primary:hover:not(:disabled) { background: #1a5a3d; }
+    .btn-lime { background: var(--lime); border-color: #a3e635; color: var(--lime-ink); font-weight: 800; }
     .btn-emerald { background: linear-gradient(135deg, #059669, #10b981); border-color: #34d399; color: #fff; }
     .btn-emerald:hover:not(:disabled) { background: #059669; }
     .btn-cyan { background: linear-gradient(135deg, #0284c7, #0ea5e9); border-color: #38bdf8; color: #fff; }
     .btn-cyan:hover:not(:disabled) { background: #0284c7; }
-    .btn-warn { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
-    .btn-danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.42); color: #fb7185; }
-    .btn-sm { padding: 4px 9px; font-size: 11px; border-radius: 7px; }
+    .btn-warn { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.45); color: #d97706; }
+    .btn-danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.42); color: #e11d48; }
+    .btn-sm { padding: 4px 10px; font-size: 11px; border-radius: 8px; }
+    .seg-pills {
+      display: inline-flex; padding: 3px; border-radius: 11px; background: var(--panel-2); border: 1px solid var(--border); gap: 2px;
+    }
+    .seg-pill-btn {
+      border: 0; background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 700;
+      padding: 5px 10px; border-radius: 8px; cursor: pointer; font-family: inherit; transition: 0.15s;
+    }
+    .seg-pill-btn.is-active { background: var(--panel); color: var(--text); box-shadow: 0 2px 6px rgba(0,0,0,0.12); }
 
-    .content { padding: 20px 22px 40px; display: flex; flex-direction: column; gap: 18px; }
+    .content { padding: 22px 24px 44px; display: flex; flex-direction: column; gap: 18px; }
     .page-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
     .page-head > div:first-child { flex: 1 1 320px; min-width: 0; }
-    .page-head h2 { margin: 0; font-size: 21px; font-weight: 800; letter-spacing: -0.015em; }
-    .page-head p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+    .page-head h2 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.025em; }
+    .page-head p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
 
     .alert-banner {
       display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-      padding: 12px 16px; border-radius: var(--radius);
+      padding: 13px 18px; border-radius: var(--radius);
       background: rgba(245, 158, 11, 0.11); border: 1px solid rgba(245, 158, 11, 0.4);
       font-size: 13px;
     }
-    .grid-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
-    .grid-kpi-6 { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+    .grid-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 13px; }
+    .grid-kpi-6 { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 13px; }
+    .grid-bento-hero { display: grid; grid-template-columns: minmax(0, 1.48fr) minmax(0, 1fr) minmax(0, 0.98fr); gap: 15px; align-items: stretch; }
+    .bento-col-stack { display: flex; flex-direction: column; gap: 15px; }
     .card {
       background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
-      padding: 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0;
+      padding: 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0;
+      box-shadow: var(--card-shadow); transition: transform 0.16s ease, border-color 0.16s ease;
     }
+    .card:hover { border-color: var(--border-strong); }
+    .kpi-card { gap: 7px; padding: 16px; }
+    .kpi-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .kpi-ico {
+      width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--accent-2); flex-shrink: 0;
+    }
+    .kpi-ico.lime { background: rgba(189, 242, 70, 0.16); color: #84cc16; border-color: rgba(189, 242, 70, 0.35); }
+    .kpi-ico.emerald { background: rgba(16, 185, 129, 0.14); color: #10b981; border-color: rgba(16, 185, 129, 0.3); }
+    .kpi-ico.amber { background: rgba(245, 158, 11, 0.14); color: #f59e0b; border-color: rgba(245, 158, 11, 0.3); }
+    .kpi-ico.violet { background: rgba(139, 92, 246, 0.14); color: #a78bfa; border-color: rgba(139, 92, 246, 0.3); }
     .card.highlight-emerald { border-color: rgba(16, 185, 129, 0.35); }
     .card.highlight-cyan { border-color: rgba(56, 189, 248, 0.35); }
     .kpi-label { font-size: 11px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
-    .kpi-val { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
-    .kpi-sub { font-size: 11px; color: var(--muted); }
+    .kpi-val { font-size: 27px; font-weight: 800; letter-spacing: -0.025em; }
+    .kpi-sub { font-size: 11.5px; color: var(--muted); }
+
+    /* Signature Tokari Wallet Card */
+    .wallet-hero {
+      background: var(--wallet-grad);
+      color: var(--wallet-text);
+      border: 1px solid rgba(189, 242, 70, 0.35);
+      justify-content: space-between;
+      position: relative;
+      overflow: hidden;
+    }
+    .wallet-hero::after {
+      content: ""; position: absolute; width: 170px; height: 170px; border-radius: 50%;
+      right: -40px; top: -40px; background: rgba(255, 255, 255, 0.12); pointer-events: none;
+    }
+    .wallet-badge {
+      padding: 4px 10px; border-radius: 99px; font-size: 11px; font-weight: 800;
+      background: rgba(10, 18, 12, 0.22); color: var(--wallet-text); border: 1px solid rgba(255,255,255,0.18);
+    }
+    .tick-meter { display: grid; grid-template-columns: repeat(28, minmax(0, 1fr)); gap: 3px; align-items: end; height: 28px; margin-top: 4px; }
+    .tick-bar { height: 100%; border-radius: 4px; background: rgba(255, 255, 255, 0.2); transition: background 0.35s ease; }
+    .tick-bar.is-on { background: var(--wallet-text); }
+    .wallet-actions { display: flex; gap: 9px; align-items: center; margin-top: 6px; }
+    .circle-act-btn {
+      width: 36px; height: 36px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.22);
+      background: rgba(12, 20, 13, 0.86); color: #ffffff; cursor: pointer;
+      display: grid; place-items: center; font-weight: 800; font-size: 14px; text-decoration: none;
+      transition: transform 0.15s, background-color 0.15s;
+    }
+    .circle-act-btn:hover { transform: scale(1.08); background: #000000; }
+
+    /* Signature Horalo Live Forest Card */
+    .live-forest-card {
+      background: var(--live-card-bg); color: #f8fafc;
+      border: 1px solid rgba(52, 211, 153, 0.32);
+      justify-content: space-between;
+    }
+    .live-forest-card .kpi-sub { color: rgba(236, 253, 245, 0.72); }
+    .live-forest-btn {
+      background: rgba(255,255,255,0.12); color: #ffffff; border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 9px; padding: 6px 11px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+    }
+    .live-forest-btn:hover { background: rgba(255,255,255,0.22); }
+
     .grid-2 { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 16px; }
     .grid-2-eq { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
     .grid-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 12px; }
+    @media (max-width: 1180px) { .grid-bento-hero { grid-template-columns: 1fr; } }
     @media (max-width: 980px) {
       body { grid-template-columns: 1fr; }
       aside.sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; gap: 8px; padding: 12px 14px; }
       aside.sidebar .brand { flex: 1 0 100%; }
+      aside.sidebar .ws-pill, aside.sidebar .side-wallet { display: none; }
       aside.sidebar > div { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; margin-top: 0 !important; }
       aside.sidebar .nav-group-lbl { display: none; }
       aside.sidebar .nav-btn { width: auto; padding: 6px 10px; font-size: 12px; margin-bottom: 0; }
@@ -355,54 +495,83 @@
       <div class="brand-logo">MBA</div>
       <div>
         <h1>MBA SoftHub</h1>
-        <small>Command Center v3</small>
+        <small>Command Studio</small>
       </div>
     </div>
 
+    <div class="ws-pill">
+      <div class="ws-pill-left">
+        <div class="ws-avatar">HQ</div>
+        <div style="min-width:0">
+          <div class="ws-title">Production Fleet</div>
+          <div class="ws-sub">Global · Auto-Sync</div>
+        </div>
+      </div>
+      <span class="dot-pulse" title="Live telemetry active"></span>
+    </div>
+
     <div>
-      <div class="nav-group-lbl">Operations</div>
+      <div class="nav-group-lbl">Monitor</div>
       <button type="button" class="nav-btn" data-view="overview" aria-current="page">
-        <span>Overview</span>
+        <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>Overview</span></span>
       </button>
       <button type="button" class="nav-btn" data-view="visitors">
-        <span>Live Visitors &amp; Traffic</span>
+        <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span>Live Traffic</span></span>
         <span id="navLiveWatchBadge" class="nav-badge">0 live</span>
       </button>
       <button type="button" class="nav-btn" data-view="demos">
-        <span>Shop Demo Requests</span>
+        <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-6 9 6v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21V12h6v9"/></svg><span>Shop Demos</span></span>
         <span id="navDemoReqBadge" class="nav-badge warn">0</span>
       </button>
+    </div>
+
+    <div>
+      <div class="nav-group-lbl">Licensing &amp; Fleet</div>
       <button type="button" class="nav-btn" data-view="portals">
-        <span>SaaS Approvals</span>
+        <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/><path d="m9 12 2 2 4-4"/></svg><span>SaaS Approvals</span></span>
         <span id="navSaasPendingBadge" class="nav-badge warn">0</span>
       </button>
       <button type="button" class="nav-btn" data-view="licenses">
-        <span>Desktop HWID (V2)</span>
+        <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg><span>Desktop HWID (V2)</span></span>
         <span id="navLicenseBadge" class="nav-badge">0</span>
       </button>
       <button type="button" class="nav-btn" data-view="erpkeygen">
-        <span>ERP &amp; Cloud Keygen</span>
+        <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3"/></svg><span>ERP Keygen</span></span>
         <span id="navLegacyBadge" class="nav-badge">0</span>
       </button>
     </div>
 
     <div>
-      <div class="nav-group-lbl">Revenue &amp; Control</div>
-      <button type="button" class="nav-btn" data-view="payments"><span>Payments &amp; Funnel</span></button>
-      <button type="button" class="nav-btn" data-view="activity"><span>Live Activity Log</span></button>
-      <button type="button" class="nav-btn" data-view="releases"><span>App Updates / .exe</span></button>
+      <div class="nav-group-lbl">Revenue &amp; Ops</div>
+      <button type="button" class="nav-btn" data-view="payments"><span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg><span>Payments &amp; Funnel</span></span></button>
+      <button type="button" class="nav-btn" data-view="activity"><span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg><span>Live Activity Log</span></span></button>
+      <button type="button" class="nav-btn" data-view="releases"><span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span>App Updates / .exe</span></span></button>
+    </div>
+
+    <div class="side-wallet" id="sidePoolShortcut" title="Manage SynVoice Pool & 100k Credit Quota">
+      <div class="side-wallet-top">
+        <span>SynVoice Pool</span>
+        <span style="color:#bdf246">Auto-pool on</span>
+      </div>
+      <div id="sideWalletCap" class="side-wallet-val">100,000 / PC</div>
+      <div class="side-wallet-track"><div id="sideWalletBar" class="side-wallet-fill"></div></div>
+      <div id="sideWalletSub" style="font-size:10.5px;color:#9ca3af">0 master keys · Click to manage</div>
     </div>
 
     <div style="margin-top:auto">
       <div class="nav-group-lbl">Session</div>
-      <button type="button" class="nav-btn" id="btnOpenSettingsDlg"><span>API Connection</span></button>
-      <button type="button" class="nav-btn" id="btnSignOut"><span>Sign out</span></button>
+      <button type="button" class="nav-btn" id="btnOpenSettingsDlg"><span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.65 0-1.25.4-1.51 1z"/></svg><span>API Connection</span></span></button>
+      <button type="button" class="nav-btn" id="btnSignOut"><span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg><span>Sign out</span></span></button>
     </div>
   </aside>
 
   <main class="workspace">
     <header class="topbar">
-      <input id="globalSearch" class="search-input" type="search" placeholder="Search domain, HWID, PC, customer, WhatsApp, or key..." aria-label="Search across all systems" />
+      <div class="search-shell">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="globalSearch" class="search-input" type="search" placeholder="Search domains, HWIDs, PCs, customers, or keys..." aria-label="Search across all systems" />
+        <span class="kbd-hint">Ctrl+K</span>
+      </div>
       <select id="productFilter" class="select-ctrl" aria-label="Filter by product">
         <option value="ALL">All MBA Products</option>
         <option value="BADUB">BA Dub Studio Pro (BADUB)</option>
@@ -418,10 +587,10 @@
         <option value="PAI">PaighamStudio (PAI)</option>
       </select>
       <span class="pill-live"><span class="dot-pulse"></span><span id="onlineNowText">0 online now</span></span>
-      <button type="button" id="btnTheme" class="btn">Theme</button>
+      <button type="button" id="btnTheme" class="btn" title="Switch Dark / Light Studio Theme">Light Mode</button>
       <button type="button" id="btnRefreshAll" class="btn">Refresh</button>
       <button type="button" id="btnQuickSaas" class="btn btn-emerald">+ Approve SaaS</button>
-      <button type="button" id="btnOpenIssueDlg" class="btn btn-primary">+ New V2 Key</button>
+      <button type="button" id="btnOpenIssueDlg" class="btn btn-lime">+ New V2 Key</button>
     </header>
 
     <div class="content">
@@ -429,14 +598,21 @@
       <section id="view-overview" class="view-section">
         <div class="page-head">
           <div>
-            <h2>Good day, MBA SoftHub Admin</h2>
+            <h2 id="ovGreeting">Good day, Bashir</h2>
             <p id="overviewSub">Real-time website visitors, custom shop demo links, SaaS approvals &amp; desktop licensing telemetry</p>
           </div>
-          <select id="daysRange" class="select-ctrl" aria-label="Chart range">
-            <option value="7">Last 7 days</option>
-            <option value="30" selected>Last 30 days</option>
-            <option value="90">Last 90 days</option>
-          </select>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <div class="seg-pills" id="daysPills" role="group" aria-label="Time range">
+              <button type="button" class="seg-pill-btn" data-days="7">7d</button>
+              <button type="button" class="seg-pill-btn is-active" data-days="30">30d</button>
+              <button type="button" class="seg-pill-btn" data-days="90">90d</button>
+            </div>
+            <select id="daysRange" class="select-ctrl hidden" aria-label="Chart range">
+              <option value="7">Last 7 days</option>
+              <option value="30" selected>Last 30 days</option>
+              <option value="90">Last 90 days</option>
+            </select>
+          </div>
         </div>
 
         <div id="pendingSaasBanner" class="alert-banner hidden">
@@ -447,45 +623,156 @@
           <button type="button" id="btnJumpPendingSaas" class="btn btn-warn">Review Approvals -&gt;</button>
         </div>
 
-        <div class="grid-kpi-6">
-          <div class="card highlight-emerald"><span class="kpi-label">Active Licenses</span><span id="kpiActiveLic" class="kpi-val">0</span><span class="kpi-sub">V2 PCs + SaaS + ERP</span></div>
-          <div class="card"><span class="kpi-label">Pending SaaS Approvals</span><span id="kpiPendingSaas" class="kpi-val" style="color:#fbbf24">0</span><span class="kpi-sub">Needs approval / key</span></div>
-          <div class="card highlight-cyan"><span class="kpi-label">Web Trials (1-Mo / IP)</span><span id="kpiTrials" class="kpi-val" style="color:#38bdf8">0</span><span id="kpiTrialsSub" class="kpi-sub">72h PC + 30d Web</span></div>
-          <div class="card highlight-cyan"><span class="kpi-label">Revenue This Month</span><span id="kpiRevMonth" class="kpi-val">$0</span><span id="kpiRevAllSub" class="kpi-sub">$0 all time</span></div>
-          <div class="card"><span class="kpi-label">Registered PCs</span><span id="kpiTotalPcs" class="kpi-val">0</span><span id="kpiSaasSub" class="kpi-sub">0 SaaS portals</span></div>
-          <div class="card"><span class="kpi-label">ERP HWID Keys</span><span id="kpiLegacyKeys" class="kpi-val">0</span><span class="kpi-sub">Cloud synced keys</span></div>
+        <!-- TOKARI + HORALO SIGNATURE BENTO HERO ROW -->
+        <div class="grid-bento-hero">
+          <!-- Left: Tokari Capsule & Spline Visitors Chart -->
+          <div class="card" style="justify-content:space-between">
+            <div class="card-hdr">
+              <div>
+                <h3 style="font-size:15.5px">Traffic &amp; Demo Activity</h3>
+                <div style="display:flex;align-items:baseline;gap:10px;margin-top:4px;flex-wrap:wrap">
+                  <span id="heroVisBig" class="kpi-val" style="font-size:28px">0</span>
+                  <span id="heroVisSubPill" class="rem-pill rem-ok">0 visitors · 0 demos</span>
+                </div>
+              </div>
+              <div class="seg-pills" aria-label="Chart style">
+                <button type="button" class="seg-pill-btn is-active" id="btnOvCapsules">Capsules</button>
+                <button type="button" class="seg-pill-btn" id="btnOvSpline">Spline</button>
+              </div>
+            </div>
+            <div class="chart-wrap">
+              <svg id="svgVisitorsOverview" class="chart" style="height:215px" viewBox="0 0 600 195" aria-label="Website visitors trend chart"></svg>
+            </div>
+            <div class="chart-legend">
+              <span><i style="background:#10b981"></i>Visitors</span>
+              <span><i style="background:#bdf246"></i>Views</span>
+              <span><i style="background:#f59e0b"></i>Shop Demos</span>
+            </div>
+          </div>
+
+          <!-- Middle: Tokari Radiant SynVoice 100k Credit Wallet + Segmented Quota Meter -->
+          <div class="card wallet-hero">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+              <div>
+                <div style="font-size:14px;font-weight:800">SynVoice Pool Wallet</div>
+                <div style="font-size:11px;color:var(--wallet-muted)">100,000 included credits per PC</div>
+              </div>
+              <span class="wallet-badge">Auto-pool</span>
+            </div>
+
+            <div style="margin:6px 0">
+              <div style="font-size:11px;font-weight:700;color:var(--wallet-muted);text-transform:uppercase;letter-spacing:0.05em">Total Credits Consumed</div>
+              <div id="kpiCreditsUsed" style="font-size:34px;font-weight:800;letter-spacing:-0.03em;line-height:1.1">0</div>
+              <div id="kpiCreditsSub" style="font-size:11.5px;color:var(--wallet-muted);margin-top:4px">100,000 cap / user · 0 exhausted</div>
+            </div>
+
+            <div>
+              <div style="display:flex;justify-content:space-between;font-size:10.5px;font-weight:700;color:var(--wallet-muted);margin-bottom:4px">
+                <span>Quota Utilization Meter</span>
+                <span id="synQuotaPctLbl">0% used</span>
+              </div>
+              <div id="synQuotaTicks" class="tick-meter" aria-label="SynVoice quota ticks"></div>
+            </div>
+
+            <div class="wallet-actions">
+              <button type="button" class="circle-act-btn" id="btnWalletPool" title="Configure SynVoice Master Pool">+</button>
+              <a class="circle-act-btn" href="https://synvoice.io/" target="_blank" rel="noopener noreferrer" title="Buy Credits at synvoice.io">$</a>
+              <button type="button" class="circle-act-btn" id="btnWalletSync" title="Refresh All Live Data">↻</button>
+              <span id="walletPoolMeta" style="font-size:11px;font-weight:700;color:var(--wallet-text);margin-left:auto"></span>
+            </div>
+          </div>
+
+          <!-- Right: Horalo Stacked Live Forest Card + Productivity Conversion Ring -->
+          <div class="bento-col-stack">
+            <div class="card live-forest-card">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <span style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700"><span class="dot-pulse"></span> Watching Live Now</span>
+                <span id="liveHudClock" class="mono" style="font-size:11px;opacity:0.8">00:00:00</span>
+              </div>
+              <div>
+                <div id="kpiWatchNow" style="font-size:32px;font-weight:800;letter-spacing:-0.03em;line-height:1">0</div>
+                <div id="kpiWatchSub" class="kpi-sub" style="margin-top:4px">Active in last 5 min · 0 in 15m</div>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:4px">
+                <button type="button" class="live-forest-btn" id="btnLiveRadarJump">Live Radar -&gt;</button>
+                <button type="button" class="live-forest-btn" id="btnLiveDemosJump">Shop Demos</button>
+              </div>
+            </div>
+
+            <div class="card" style="flex:1;justify-content:center">
+              <div class="card-hdr">
+                <h3>Trial Conversion</h3>
+                <span class="kpi-sub">Trials -&gt; Paid</span>
+              </div>
+              <div class="donut-wrap" style="padding:2px 0">
+                <svg width="108" height="108" viewBox="0 0 130 130" aria-label="Trial conversion donut">
+                  <circle cx="65" cy="65" r="50" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="14"></circle>
+                  <circle id="donutArc" cx="65" cy="65" r="50" fill="none" stroke="#10b981" stroke-width="14" stroke-dasharray="0 315" transform="rotate(-90 65 65)" stroke-linecap="round" style="transition:stroke-dasharray 0.8s ease"></circle>
+                  <text id="donutPctText" x="65" y="70" text-anchor="middle" fill="currentColor" font-size="22" font-weight="800">0%</text>
+                </svg>
+                <div style="display:flex;flex-direction:column;gap:8px;font-size:12.5px">
+                  <div><strong id="convPaid">0</strong> <span class="kpi-sub">Trials converted</span></div>
+                  <div><strong id="convEnded">0</strong> <span class="kpi-sub">Ended unpaid</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div class="grid-kpi" style="margin-top:2px">
-          <div class="card highlight-emerald">
-            <span class="kpi-label" style="display:flex;align-items:center;gap:6px"><span class="dot-pulse"></span> Watching Websites Now</span>
-            <span id="kpiWatchNow" class="kpi-val" style="color:#34d399">0</span>
-            <span id="kpiWatchSub" class="kpi-sub">Active in last 5 min · 0 in 15m</span>
+        <!-- SLEEK ICON KPI BENTO STRIP -->
+        <div class="grid-kpi-6">
+          <div class="card kpi-card highlight-emerald">
+            <div class="kpi-top"><span class="kpi-label">Active Licenses</span><span class="kpi-ico emerald">✓</span></div>
+            <span id="kpiActiveLic" class="kpi-val">0</span>
+            <span class="kpi-sub">V2 PCs + SaaS + ERP</span>
           </div>
-          <div class="card highlight-cyan">
-            <span class="kpi-label">Unique Web Visitors</span>
+          <div class="card kpi-card">
+            <div class="kpi-top"><span class="kpi-label">Pending SaaS</span><span class="kpi-ico amber">!</span></div>
+            <span id="kpiPendingSaas" class="kpi-val" style="color:#f59e0b">0</span>
+            <span class="kpi-sub">Needs approval / key</span>
+          </div>
+          <div class="card kpi-card highlight-cyan">
+            <div class="kpi-top"><span class="kpi-label">Web Trials</span><span class="kpi-ico">⏱</span></div>
+            <span id="kpiTrials" class="kpi-val" style="color:#38bdf8">0</span>
+            <span id="kpiTrialsSub" class="kpi-sub">72h PC + 30d Web</span>
+          </div>
+          <div class="card kpi-card highlight-cyan">
+            <div class="kpi-top"><span class="kpi-label">Month Revenue</span><span class="kpi-ico lime">$</span></div>
+            <span id="kpiRevMonth" class="kpi-val">$0</span>
+            <span id="kpiRevAllSub" class="kpi-sub">$0 all time</span>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-top"><span class="kpi-label">Registered PCs</span><span class="kpi-ico">PC</span></div>
+            <span id="kpiTotalPcs" class="kpi-val">0</span>
+            <span id="kpiSaasSub" class="kpi-sub">0 SaaS portals</span>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-top"><span class="kpi-label">ERP HWID Keys</span><span class="kpi-ico violet">#</span></div>
+            <span id="kpiLegacyKeys" class="kpi-val">0</span>
+            <span class="kpi-sub">Cloud synced keys</span>
+          </div>
+        </div>
+
+        <div class="grid-kpi" style="margin-top:0">
+          <div class="card kpi-card highlight-cyan">
+            <div class="kpi-top"><span class="kpi-label">Unique Web Visitors</span><span class="kpi-ico">↗</span></div>
             <span id="kpiVisitorsTotal" class="kpi-val" style="color:#38bdf8">0</span>
             <span id="kpiViewsSub" class="kpi-sub">0 page views · 0 today</span>
           </div>
-          <div class="card highlight-violet">
-            <span class="kpi-label">Countries Watching</span>
-            <span id="kpiCountriesCount" class="kpi-val" style="color:#c4b5fd">0</span>
-            <span id="kpiTopCountrySub" class="kpi-sub">Avg session: 0s</span>
+          <div class="card kpi-card highlight-violet">
+            <div class="kpi-top"><span class="kpi-label">Countries Watching</span><span class="kpi-ico violet">◎</span></div>
+            <span id="kpiCountriesCount" class="kpi-val" style="color:#a78bfa">0</span>
+            <span id="kpiTopCountrySub" class="kpi-sub">Avg stay: 0s</span>
           </div>
-          <div class="card">
-            <span class="kpi-label">Shop Demo Links</span>
-            <span id="kpiDemoReqs" class="kpi-val" style="color:#fbbf24">0</span>
+          <div class="card kpi-card">
+            <div class="kpi-top"><span class="kpi-label">Shop Demo Links</span><span class="kpi-ico amber">★</span></div>
+            <span id="kpiDemoReqs" class="kpi-val" style="color:#f59e0b">0</span>
             <span id="kpiDemoSub" class="kpi-sub">0 waiting approval</span>
-          </div>
-          <div class="card highlight-cyan">
-            <span class="kpi-label">SynVoice Premium Credits</span>
-            <span id="kpiCreditsUsed" class="kpi-val" style="color:#38bdf8">0</span>
-            <span id="kpiCreditsSub" class="kpi-sub">100,000 cap / user · 0 exhausted</span>
           </div>
         </div>
 
         <!-- LIVE WEB TRIALS (PER-IP 1-MONTH GEO TELEMETRY) -->
-        <div class="card" style="margin-top:4px">
+        <div class="card" style="margin-top:2px">
           <div class="card-hdr">
             <div>
               <h3>Live Web Trials (Per-IP · 1 Month Active Regions)</h3>
@@ -505,70 +792,28 @@
           </div>
         </div>
 
-        <div class="grid-2-eq" style="margin-top:4px">
-          <div class="card">
-            <div class="card-hdr">
-              <div>
-                <h3>Website Visitors &amp; Views Trend (Animated)</h3>
-                <span class="kpi-sub">Daily visitors, page views &amp; custom shop demo conversions</span>
-              </div>
-              <div class="chart-legend">
-                <span><i style="background:#38bdf8"></i>Views</span>
-                <span><i style="background:#10b981"></i>Visitors</span>
-                <span><i style="background:#f59e0b"></i>Shop Demos</span>
-              </div>
-            </div>
-            <div class="chart-wrap">
-              <svg id="svgVisitorsOverview" class="chart" viewBox="0 0 600 195" aria-label="Website visitors trend chart"></svg>
-            </div>
-          </div>
-
+        <div class="grid-2-eq" style="margin-top:2px">
           <div class="card">
             <div class="card-hdr">
               <div>
                 <h3>Revenue Curve (USD)</h3>
                 <span class="kpi-sub">Hover any day node to inspect daily earnings</span>
               </div>
-              <span id="revCurveTotal" class="mono" style="font-weight:800;color:#34d399">$0</span>
+              <span id="revCurveTotal" class="mono" style="font-weight:800;color:#10b981">$0</span>
             </div>
             <div class="chart-wrap">
               <svg id="svgRevenue" class="chart" viewBox="0 0 600 195" aria-label="Revenue trend chart"></svg>
             </div>
           </div>
-        </div>
 
-        <div class="grid-3-eq" style="margin-top:4px">
           <div class="card">
             <div class="card-hdr">
-              <h3>Top Pages Viewed</h3>
+              <h3>Top Pages &amp; Countries</h3>
               <button type="button" class="btn btn-sm" id="btnJumpVisitorsFromOv">Open Live Traffic -&gt;</button>
             </div>
-            <div id="ovTopSitesBox"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-hdr">
-              <h3>Where Visitors Watch From</h3>
-              <span class="kpi-sub">Live Geo Countries</span>
-            </div>
-            <div id="ovTopCountriesBox"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-hdr">
-              <h3>Trial Conversion</h3>
-              <span class="kpi-sub">Trials -&gt; Paid</span>
-            </div>
-            <div class="donut-wrap">
-              <svg width="130" height="130" viewBox="0 0 130 130" aria-label="Trial conversion donut">
-                <circle cx="65" cy="65" r="50" fill="none" stroke="rgba(239,68,68,0.28)" stroke-width="14"></circle>
-                <circle id="donutArc" cx="65" cy="65" r="50" fill="none" stroke="#10b981" stroke-width="14" stroke-dasharray="0 315" transform="rotate(-90 65 65)" stroke-linecap="round" style="transition:stroke-dasharray 0.8s ease"></circle>
-                <text id="donutPctText" x="65" y="70" text-anchor="middle" fill="currentColor" font-size="22" font-weight="800">0%</text>
-              </svg>
-              <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
-                <div><strong id="convPaid">0</strong> <span class="kpi-sub">Trials converted</span></div>
-                <div><strong id="convEnded">0</strong> <span class="kpi-sub">Ended without payment</span></div>
-              </div>
+            <div class="grid-2-eq" style="gap:14px">
+              <div id="ovTopSitesBox"></div>
+              <div id="ovTopCountriesBox"></div>
             </div>
           </div>
         </div>
@@ -1078,9 +1323,16 @@
   </main>
 
   <!-- MODAL: ADMIN LOGIN (strict, no light-dismiss) -->
-  <dialog id="dlgLogin" aria-labelledby="loginTitle" closedby="none">
-    <div class="dlg-body">
-      <h1 id="loginTitle" class="dlg-title">MBA SoftHub Command Center Sign-In</h1>
+  <dialog id="dlgLogin" aria-labelledby="loginTitle" closedby="none" style="max-width:440px">
+    <div style="height:4px;background:linear-gradient(90deg,#bdf246,#10b981,#38bdf8)"></div>
+    <div class="dlg-body" style="padding:26px">
+      <div style="display:flex;align-items:center;gap:12px">
+        <div class="brand-logo" style="width:42px;height:42px;border-radius:12px">MBA</div>
+        <div>
+          <h1 id="loginTitle" class="dlg-title" style="font-size:18px">MBA SoftHub Command Studio</h1>
+          <div style="font-size:11.5px;color:var(--muted)">Sign in to view live visitors, SynVoice pool &amp; licenses</div>
+        </div>
+      </div>
       <div class="field">
         <label for="inApiUrl">Backend API Base URL</label>
         <input id="inApiUrl" type="url" value="https://api.mbasofthub.com" />
@@ -1091,7 +1343,7 @@
       </div>
       <div id="loginErr" style="color:#fb7185;font-size:12px"></div>
       <div class="dlg-actions">
-        <button type="button" id="btnLoginSubmit" class="btn btn-primary">Authenticate</button>
+        <button type="button" id="btnLoginSubmit" class="btn btn-lime" style="width:100%;justify-content:center;padding:10px 14px;font-size:13px">Unlock Command Studio -&gt;</button>
       </div>
     </div>
   </dialog>
@@ -1426,9 +1678,81 @@
         btn.addEventListener('click', () => switchView(btn.dataset.view));
       });
 
+      const savedTheme = localStorage.getItem('mba_admin_theme') || 'dark';
+      document.documentElement.setAttribute('data-theme', savedTheme);
+      const syncThemeBtnLabel = () => {
+        const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+        const tb = document.getElementById('btnTheme');
+        if (tb) tb.textContent = cur === 'dark' ? '☀ Light Mode' : '🌙 Dark Mode';
+      };
+      syncThemeBtnLabel();
       document.getElementById('btnTheme').addEventListener('click', () => {
         const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
         document.documentElement.setAttribute('data-theme', next);
+        localStorage.setItem('mba_admin_theme', next);
+        syncThemeBtnLabel();
+      });
+
+      document.addEventListener('keydown', (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+          ev.preventDefault();
+          document.getElementById('globalSearch')?.focus();
+        }
+      });
+
+      let ovChartMode = localStorage.getItem('mba_ov_chart_mode') || 'capsules';
+      let lastDailySeriesCache = [];
+      const updateGreetingAndClock = () => {
+        const now = new Date();
+        const hr = now.getHours();
+        const part = hr < 12 ? 'Good morning' : (hr < 17 ? 'Good afternoon' : 'Good evening');
+        const gEl = document.getElementById('ovGreeting');
+        if (gEl) gEl.textContent = `${part}, Bashir`;
+        const cEl = document.getElementById('liveHudClock');
+        if (cEl) cEl.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      };
+      updateGreetingAndClock();
+      setInterval(updateGreetingAndClock, 1000);
+
+      const renderSynQuotaTicks = (usedVal, limitVal) => {
+        const box = document.getElementById('synQuotaTicks');
+        const pctLbl = document.getElementById('synQuotaPctLbl');
+        if (!box) return;
+        const lim = Math.max(1, Number(limitVal || 100000));
+        const used = Math.max(0, Number(usedVal || 0));
+        const pct = Math.min(100, Math.round((used / lim) * 100));
+        const totalBars = 28;
+        const lit = Math.max(used > 0 ? 1 : 0, Math.round((pct / 100) * totalBars));
+        box.replaceChildren();
+        for (let i = 0; i < totalBars; i++) {
+          const b = document.createElement('div');
+          b.className = `tick-bar${i < lit ? ' is-on' : ''}`;
+          box.appendChild(b);
+        }
+        if (pctLbl) pctLbl.textContent = `${pct}% used`;
+      };
+      renderSynQuotaTicks(0, 100000);
+
+      document.getElementById('sidePoolShortcut')?.addEventListener('click', () => {
+        switchView('licenses');
+        setTimeout(() => document.getElementById('inSynPoolKey')?.focus(), 120);
+      });
+      document.getElementById('btnWalletPool')?.addEventListener('click', () => {
+        switchView('licenses');
+        setTimeout(() => document.getElementById('inSynPoolKey')?.focus(), 120);
+      });
+      document.getElementById('btnWalletSync')?.addEventListener('click', () => refreshAll().catch(() => {}));
+      document.getElementById('btnLiveRadarJump')?.addEventListener('click', () => switchView('visitors'));
+      document.getElementById('btnLiveDemosJump')?.addEventListener('click', () => switchView('demos'));
+
+      document.querySelectorAll('#daysPills .seg-pill-btn').forEach((pb) => {
+        pb.addEventListener('click', () => {
+          const d = pb.dataset.days || '30';
+          const dr = document.getElementById('daysRange');
+          if (dr) dr.value = d;
+          document.querySelectorAll('#daysPills .seg-pill-btn').forEach((x) => x.classList.toggle('is-active', x === pb));
+          refreshAll().catch(() => {});
+        });
       });
 
       document.getElementById('btnSignOut').addEventListener('click', () => {
@@ -1697,6 +2021,130 @@
         lastLbl.textContent = String(series[series.length - 1].date || '').slice(5);
         svg.append(firstLbl, lastLbl);
       }
+
+      function drawVisitorCapsulesChart(svgId, series) {
+        const svg = document.getElementById(svgId);
+        if (!svg) return;
+        svg.replaceChildren();
+        const NS = 'http://www.w3.org/2000/svg';
+        const data = (series && series.length)
+          ? series.slice(-14)
+          : Array.from({ length: 10 }, (_, idx) => ({ date: `Day ${idx + 1}`, views: 0, visitors: 0, demos: 0 }));
+        const W = 600, H = 195, padL = 26, padR = 14, padT = 14, padB = 26;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+        const maxVal = Math.max(6, ...data.map((d) => Number(d.views || 0)));
+        const colW = Math.max(14, Math.min(28, (plotW / data.length) * 0.56));
+
+        const defs = document.createElementNS(NS, 'defs');
+        const gFill = document.createElementNS(NS, 'linearGradient');
+        gFill.setAttribute('id', `${svgId}_capGrad`); gFill.setAttribute('x1', '0'); gFill.setAttribute('y1', '0'); gFill.setAttribute('x2', '0'); gFill.setAttribute('y2', '1');
+        const sA = document.createElementNS(NS, 'stop'); sA.setAttribute('offset', '0%'); sA.setAttribute('stop-color', '#bdf246');
+        const sB = document.createElementNS(NS, 'stop'); sB.setAttribute('offset', '100%'); sB.setAttribute('stop-color', '#10b981');
+        gFill.append(sA, sB);
+        defs.appendChild(gFill);
+        svg.appendChild(defs);
+
+        for (let g = 0; g <= 2; g++) {
+          const gy = padT + (g / 2) * plotH;
+          const line = document.createElementNS(NS, 'line');
+          line.setAttribute('x1', String(padL)); line.setAttribute('x2', String(W - padR));
+          line.setAttribute('y1', String(gy)); line.setAttribute('y2', String(gy));
+          line.setAttribute('stroke', 'rgba(148,163,184,0.13)'); line.setAttribute('stroke-dasharray', '3 4');
+          svg.appendChild(line);
+        }
+
+        data.forEach((d, i) => {
+          const cx = padL + (i + 0.5) * (plotW / data.length);
+          const x = cx - colW / 2;
+
+          // Background full-height capsule track (Tokari Spend & Savings style)
+          const bgCap = document.createElementNS(NS, 'rect');
+          bgCap.setAttribute('x', String(x)); bgCap.setAttribute('y', String(padT));
+          bgCap.setAttribute('width', String(colW)); bgCap.setAttribute('height', String(plotH));
+          bgCap.setAttribute('rx', String(colW / 2));
+          bgCap.setAttribute('fill', 'var(--capsule-track)');
+          svg.appendChild(bgCap);
+
+          const vCount = Number(d.views || 0);
+          const uCount = Number(d.visitors || 0);
+          const demCount = Number(d.demos || 0);
+
+          const viewH = vCount > 0 ? Math.max(colW, Math.round((vCount / maxVal) * plotH)) : 8;
+          const vRect = document.createElementNS(NS, 'rect');
+          vRect.setAttribute('x', String(x)); vRect.setAttribute('y', String(H - padB - viewH));
+          vRect.setAttribute('width', String(colW)); vRect.setAttribute('height', String(viewH));
+          vRect.setAttribute('rx', String(colW / 2));
+          vRect.setAttribute('fill', vCount > 0 ? `url(#${svgId}_capGrad)` : 'rgba(148,163,184,0.28)');
+          vRect.setAttribute('class', 'chart-bar-anim');
+          vRect.style.animationDelay = `${Math.min(0.4, i * 0.03)}s`;
+          svg.appendChild(vRect);
+
+          if (uCount > 0) {
+            const visH = Math.max(8, Math.round((uCount / maxVal) * plotH));
+            const uRect = document.createElementNS(NS, 'rect');
+            uRect.setAttribute('x', String(x + 2)); uRect.setAttribute('y', String(H - padB - visH));
+            uRect.setAttribute('width', String(Math.max(6, colW - 4))); uRect.setAttribute('height', String(visH));
+            uRect.setAttribute('rx', String(Math.max(4, (colW - 4) / 2)));
+            uRect.setAttribute('fill', '#0d1912'); uRect.setAttribute('fill-opacity', '0.72');
+            uRect.setAttribute('class', 'chart-bar-anim');
+            uRect.style.animationDelay = `${Math.min(0.45, i * 0.03 + 0.05)}s`;
+            svg.appendChild(uRect);
+          }
+
+          if (demCount > 0) {
+            const dot = document.createElementNS(NS, 'circle');
+            dot.setAttribute('cx', String(cx)); dot.setAttribute('cy', String(Math.max(padT + 4, H - padB - viewH - 7)));
+            dot.setAttribute('r', '4'); dot.setAttribute('fill', '#f59e0b');
+            svg.appendChild(dot);
+          }
+
+          const hit = document.createElementNS(NS, 'rect');
+          hit.setAttribute('x', String(x - 3)); hit.setAttribute('y', String(padT));
+          hit.setAttribute('width', String(colW + 6)); hit.setAttribute('height', String(plotH));
+          hit.setAttribute('fill', 'transparent'); hit.style.cursor = 'pointer';
+          hit.addEventListener('pointerenter', (ev) => showChartTip(ev, [
+            `${d.date}`,
+            `Visitors: ${uCount}  ·  Views: ${vCount}`,
+            `Shop Demo Links: ${demCount}`,
+          ]));
+          hit.addEventListener('pointerleave', hideChartTip);
+          svg.appendChild(hit);
+
+          if (data.length <= 10 || i % 2 === 0 || i === data.length - 1) {
+            const lbl = document.createElementNS(NS, 'text');
+            lbl.setAttribute('x', String(cx)); lbl.setAttribute('y', String(H - 6));
+            lbl.setAttribute('text-anchor', 'middle'); lbl.setAttribute('fill', '#64748b'); lbl.setAttribute('font-size', '9.5');
+            lbl.textContent = String(d.date || '').slice(5);
+            svg.appendChild(lbl);
+          }
+        });
+      }
+
+      const drawOverviewTrafficChart = (series) => {
+        if (ovChartMode === 'spline') drawVisitorSplineChart('svgVisitorsOverview', series);
+        else drawVisitorCapsulesChart('svgVisitorsOverview', series);
+      };
+
+      const btnCaps = document.getElementById('btnOvCapsules');
+      const btnSpln = document.getElementById('btnOvSpline');
+      const syncOvChartBtns = () => {
+        btnCaps?.classList.toggle('is-active', ovChartMode !== 'spline');
+        btnSpln?.classList.toggle('is-active', ovChartMode === 'spline');
+      };
+      syncOvChartBtns();
+      btnCaps?.addEventListener('click', () => {
+        ovChartMode = 'capsules';
+        localStorage.setItem('mba_ov_chart_mode', ovChartMode);
+        syncOvChartBtns();
+        drawOverviewTrafficChart(lastDailySeriesCache);
+      });
+      btnSpln?.addEventListener('click', () => {
+        ovChartMode = 'spline';
+        localStorage.setItem('mba_ov_chart_mode', ovChartMode);
+        syncOvChartBtns();
+        drawOverviewTrafficChart(lastDailySeriesCache);
+      });
 
       function drawVisitorSplineChart(svgId, series) {
         const svg = document.getElementById(svgId);
@@ -2061,6 +2509,30 @@
         setTxt('kpiDemoSub', `${pendingDemos} pending · ${demoRowsAll.filter((d) => d.status === 'trial_active').length} trial active`);
         setTxt('kpiCreditsUsed', Number(ov.kpis.total_credits_used || 0).toLocaleString());
         setTxt('kpiCreditsSub', `Cap ${Number(ov.kpis.total_credits_limit || 0).toLocaleString()} total · ${ov.kpis.exhausted_pcs || 0} exhausted`);
+        renderSynQuotaTicks(ov.kpis.total_credits_used || 0, ov.kpis.total_credits_limit || 100000);
+        setTxt('heroVisBig', `${(vSum.total_page_views || 0).toLocaleString()} views`);
+        setTxt('heroVisSubPill', `${(vSum.unique_visitors || 0).toLocaleString()} visitors · ${demoRowsAll.length} demos`);
+        const ovSubEl = document.getElementById('overviewSub');
+        if (ovSubEl) {
+          const dtStr = new Date().toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+          ovSubEl.textContent = `${dtStr} · ${watchNow5m} watching now · ${ov.kpis.total_pcs || 0} PCs · ${ov.kpis.total_saas_portals || 0} SaaS portals`;
+        }
+        const swCapEl = document.getElementById('sideWalletCap');
+        const swBarEl = document.getElementById('sideWalletBar');
+        const swSubEl = document.getElementById('sideWalletSub');
+        const wMetaEl = document.getElementById('walletPoolMeta');
+        if (synCfg) {
+          const defLim = Number(synCfg.default_credits_limit || 100000);
+          if (swCapEl) swCapEl.textContent = `${defLim.toLocaleString()} / PC`;
+          if (swSubEl) swSubEl.textContent = `${synCfg.keys_count || 0} server keys · ${ov.kpis.exhausted_pcs || 0} exhausted`;
+          if (wMetaEl) wMetaEl.textContent = `${synCfg.keys_count || 0} pool keys`;
+        }
+        if (swBarEl) {
+          const totLim = Math.max(1, Number(ov.kpis.total_credits_limit || 100000));
+          const totUsd = Math.max(0, Number(ov.kpis.total_credits_used || 0));
+          const remPct = Math.max(6, Math.min(100, Math.round(((totLim - totUsd) / totLim) * 100)));
+          swBarEl.style.width = `${remPct}%`;
+        }
 
         // SynVoice Server Pool Widget
         const synBox = document.getElementById('synPoolBadges');
@@ -2194,7 +2666,8 @@
         const seriesSum = (ov.revenue_series || []).reduce((a, b) => a + Number(b.amount_usd || 0), 0);
         document.getElementById('revCurveTotal').textContent = `$${seriesSum.toLocaleString()}`;
         drawRevenueChart(ov.revenue_series || []);
-        drawVisitorSplineChart('svgVisitorsOverview', (visData && visData.daily_series) || []);
+        lastDailySeriesCache = (visData && visData.daily_series) || [];
+        drawOverviewTrafficChart(lastDailySeriesCache);
 
         renderBarBreakdown('ovTopSitesBox', ((visData && visData.by_site) || []).slice(0, 6).map((s) => ({
           label: s.target, val: s.views, right: `${s.views} (${s.visitors}u)`,
@@ -3042,6 +3515,7 @@
       const visPollCtrl = document.getElementById('visPollRate');
       if (visPollCtrl) visPollCtrl.addEventListener('change', scheduleLivePoll);
 
+      drawVisitorCapsulesChart('svgVisitorsOverview', []);
       if (!adminToken) {
         dlgLogin.showModal();
       } else {
