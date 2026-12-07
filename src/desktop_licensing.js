@@ -8,6 +8,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const TRIAL_HOURS = 72; // Strict 3-day free trial (server UTC)
+const DEFAULT_DESKTOP_CREDITS = 100000;
 const DESKTOP_FEATURES_ALL = [
   'all', 'transcribe', 'translate', 'voice_dub', 'recap',
   'voice_clone', 'thumbnail', 'watermark', 'smart_fit', 'export',
@@ -173,6 +174,9 @@ export async function initDesktopLicensingSchema(query) {
       trial_used bool NOT NULL DEFAULT false,
       license_key text,
       license_activated_at timestamptz,
+      credits_limit bigint NOT NULL DEFAULT 100000,
+      credits_used bigint NOT NULL DEFAULT 0,
+      credits_updated_at timestamptz,
       customer_name text DEFAULT '',
       customer_contact text DEFAULT '',
       first_seen_at timestamptz DEFAULT now(),
@@ -182,6 +186,17 @@ export async function initDesktopLicensingSchema(query) {
     )
   `);
   await query(`ALTER TABLE mba_desktop_machines ADD COLUMN IF NOT EXISTS license_activated_at timestamptz`).catch(() => {});
+  await query(`ALTER TABLE mba_desktop_machines ADD COLUMN IF NOT EXISTS credits_limit bigint NOT NULL DEFAULT 100000`).catch(() => {});
+  await query(`ALTER TABLE mba_desktop_machines ADD COLUMN IF NOT EXISTS credits_used bigint NOT NULL DEFAULT 0`).catch(() => {});
+  await query(`ALTER TABLE mba_desktop_machines ADD COLUMN IF NOT EXISTS credits_updated_at timestamptz`).catch(() => {});
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS mba_service_settings (
+      key text PRIMARY KEY,
+      value jsonb NOT NULL DEFAULT '{}'::jsonb,
+      updated_at timestamptz DEFAULT now()
+    )
+  `);
 
   await query(`
     CREATE TABLE IF NOT EXISTS mba_desktop_licenses (
@@ -359,7 +374,7 @@ export function mountDesktopAndAdminRoutes(app, deps) {
     }
   }
 
-  function buildSignedCert({ product, hwid, status, plan, expiresAt, activatedAt = null, licenseKey = '', trialUsed = true }) {
+  function buildSignedCert({ product, hwid, status, plan, expiresAt, activatedAt = null, licenseKey = '', trialUsed = true, creditsLimit = DEFAULT_DESKTOP_CREDITS, creditsUsed = 0 }) {
     const nowSec = Math.floor(Date.now() / 1000);
     const expDateObj = expiresAt ? new Date(expiresAt) : new Date('2099-12-31T23:59:59Z');
     const expSec = Math.floor(expDateObj.getTime() / 1000);
@@ -370,6 +385,9 @@ export function mountDesktopAndAdminRoutes(app, deps) {
     const refreshAfter = status === 'trial'
       ? Math.min(expSec, nowSec + 86400)
       : Math.min(expSec, nowSec + 7 * 86400);
+    const cLim = Math.max(0, Number(creditsLimit ?? DEFAULT_DESKTOP_CREDITS));
+    const cUsd = Math.max(0, Number(creditsUsed ?? 0));
+    const cRem = Math.max(0, cLim - cUsd);
 
     const payload = {
       v: 2,
@@ -380,6 +398,9 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       plan,
       features: DESKTOP_FEATURES_ALL,
       trial_used: Boolean(trialUsed),
+      credits_limit: cLim,
+      credits_used: cUsd,
+      credits_remaining: cRem,
       license_id: licenseKey ? `${licenseKey.slice(0, 12)}***` : '',
       activated_utc: actSec,
       lifetime: isLifetime,
@@ -396,7 +417,21 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       expires_at: expiresAt ? expDateObj.toISOString() : null,
       remaining_seconds: remainingSec,
       lifetime: isLifetime,
+      credits_limit: cLim,
+      credits_used: cUsd,
+      credits_remaining: cRem,
     };
+  }
+
+  async function resolveDefaultCreditsLimit() {
+    try {
+      const r = await query(`SELECT value FROM mba_service_settings WHERE key = 'synvoice_pool' LIMIT 1`);
+      const v = r.rows?.[0]?.value;
+      if (v && Number(v.default_credits_limit) >= 0) {
+        return Number(v.default_credits_limit);
+      }
+    } catch { /* ignore */ }
+    return DEFAULT_DESKTOP_CREDITS;
   }
 
   async function evaluateMachineEntitlement(productCode, hwidHash) {
@@ -405,11 +440,14 @@ export function mountDesktopAndAdminRoutes(app, deps) {
       [productCode, hwidHash]
     );
     if (mRes.rows.length === 0) {
-      return { allowed: false, code: 'UNREGISTERED', machine: null, license: null };
+      return { allowed: false, code: 'UNREGISTERED', machine: null, license: null, creditsLimit: DEFAULT_DESKTOP_CREDITS, creditsUsed: 0, creditsRemaining: DEFAULT_DESKTOP_CREDITS };
     }
     const machine = mRes.rows[0];
+    const creditsLimit = Math.max(0, Number(machine.credits_limit ?? DEFAULT_DESKTOP_CREDITS));
+    const creditsUsed = Math.max(0, Number(machine.credits_used ?? 0));
+    const creditsRemaining = Math.max(0, creditsLimit - creditsUsed);
     if (machine.status === 'banned') {
-      return { allowed: false, code: 'MACHINE_BANNED', message: 'This machine has been suspended by MBA SoftHub.', machine, license: null };
+      return { allowed: false, code: 'MACHINE_BANNED', message: 'This machine has been suspended by MBA SoftHub.', machine, license: null, creditsLimit, creditsUsed, creditsRemaining };
     }
 
     // Check paid license if linked
@@ -423,13 +461,13 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         const actAt = machine.license_activated_at || lic.created_at || machine.first_seen_at || machine.last_seen_at || null;
         const hwids = Array.isArray(lic.bound_hwids) ? lic.bound_hwids : [];
         if (lic.status === 'revoked' || lic.status === 'suspended') {
-          return { allowed: false, code: 'LICENSE_REVOKED', message: 'Your license key has been revoked or suspended.', activatedAt: actAt, expiresAt: lic.expires_at, plan: lic.plan_name || 'Pro', machine, license: lic };
+          return { allowed: false, code: 'LICENSE_REVOKED', message: 'Your license key has been revoked or suspended.', activatedAt: actAt, expiresAt: lic.expires_at, plan: lic.plan_name || 'Pro', machine, license: lic, creditsLimit, creditsUsed, creditsRemaining };
         }
         if (lic.expires_at && new Date(lic.expires_at).getTime() <= Date.now()) {
-          return { allowed: false, code: 'LICENSE_EXPIRED', message: 'Your subscription has expired. Please renew on mbasofthub.com.', activatedAt: actAt, expiresAt: lic.expires_at, plan: lic.plan_name || 'Pro', machine, license: lic };
+          return { allowed: false, code: 'LICENSE_EXPIRED', message: 'Your subscription has expired. Please renew on mbasofthub.com.', activatedAt: actAt, expiresAt: lic.expires_at, plan: lic.plan_name || 'Pro', machine, license: lic, creditsLimit, creditsUsed, creditsRemaining };
         }
         if (hwids.length > 0 && !hwids.includes(hwidHash)) {
-          return { allowed: false, code: 'HWID_UNBOUND', message: 'This machine was unbound from the license.', activatedAt: actAt, expiresAt: lic.expires_at, plan: lic.plan_name || 'Pro', machine, license: lic };
+          return { allowed: false, code: 'HWID_UNBOUND', message: 'This machine was unbound from the license.', activatedAt: actAt, expiresAt: lic.expires_at, plan: lic.plan_name || 'Pro', machine, license: lic, creditsLimit, creditsUsed, creditsRemaining };
         }
         return {
           allowed: true,
@@ -441,6 +479,9 @@ export function mountDesktopAndAdminRoutes(app, deps) {
           licenseKey: lic.license_key,
           machine,
           license: lic,
+          creditsLimit,
+          creditsUsed,
+          creditsRemaining,
         };
       }
     }
@@ -459,6 +500,9 @@ export function mountDesktopAndAdminRoutes(app, deps) {
           expiresAt: machine.trial_expires_at,
           machine,
           license: null,
+          creditsLimit,
+          creditsUsed,
+          creditsRemaining,
         };
       }
       await query(
@@ -474,10 +518,13 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         plan: '3-Day Free Trial',
         machine,
         license: null,
+        creditsLimit,
+        creditsUsed,
+        creditsRemaining,
       };
     }
 
-    return { allowed: false, code: 'TRIAL_REQUIRED', message: 'Start your 3-day free trial or activate a license key.', machine, license: null };
+    return { allowed: false, code: 'TRIAL_REQUIRED', message: 'Start your 3-day free trial or activate a license key.', machine, license: null, creditsLimit, creditsUsed, creditsRemaining };
   }
 
   // ------------------------------------------------------------------
@@ -552,24 +599,28 @@ export function mountDesktopAndAdminRoutes(app, deps) {
             plan: ent.plan || '3-Day Free Trial',
             activated_at: ent.activatedAt ? new Date(ent.activatedAt).toISOString() : null,
             expires_at: ent.expiresAt ? new Date(ent.expiresAt).toISOString() : null,
+            credits_limit: ent.creditsLimit,
+            credits_used: ent.creditsUsed,
+            credits_remaining: ent.creditsRemaining,
           });
         }
-        const cert = buildSignedCert({ product: productCode, hwid: hwidHash, status: ent.status, plan: ent.plan, expiresAt: ent.expiresAt, activatedAt: ent.activatedAt, licenseKey: ent.licenseKey || '', trialUsed: true });
+        const cert = buildSignedCert({ product: productCode, hwid: hwidHash, status: ent.status, plan: ent.plan, expiresAt: ent.expiresAt, activatedAt: ent.activatedAt, licenseKey: ent.licenseKey || '', trialUsed: true, creditsLimit: ent.creditsLimit, creditsUsed: ent.creditsUsed });
         const pendingUpdate = await resolvePendingUpdate(productCode, appVer);
         return res.json({ ok: true, allowed: true, code: ent.code, ...cert, server_utc: cert.payload.server_utc, update: pendingUpdate });
       }
 
+      const defaultCreds = await resolveDefaultCreditsLimit();
       const trialStart = new Date();
       const trialExpires = new Date(trialStart.getTime() + TRIAL_HOURS * 3600 * 1000);
       await query(
         `INSERT INTO mba_desktop_machines
-          (product_code, hwid_hash, pc_name, os_info, app_version, ip_address, country, status, trial_started_at, trial_expires_at, trial_used)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'trial', $8, $9, true)`,
-        [productCode, hwidHash, pcName, osInfo, appVer, ip, country, trialStart.toISOString(), trialExpires.toISOString()]
+          (product_code, hwid_hash, pc_name, os_info, app_version, ip_address, country, status, trial_started_at, trial_expires_at, trial_used, credits_limit, credits_used)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'trial', $8, $9, true, $10, 0)`,
+        [productCode, hwidHash, pcName, osInfo, appVer, ip, country, trialStart.toISOString(), trialExpires.toISOString(), defaultCreds]
       );
 
       await logActivity({ product: productCode, eventType: 'app_opened', hwid: hwidHash, pcName, req });
-      await logActivity({ product: productCode, eventType: 'trial_started', hwid: hwidHash, pcName, req, details: { hours: TRIAL_HOURS } });
+      await logActivity({ product: productCode, eventType: 'trial_started', hwid: hwidHash, pcName, req, details: { hours: TRIAL_HOURS, credits_limit: defaultCreds } });
 
       const cert = buildSignedCert({
         product: productCode,
@@ -579,6 +630,8 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         activatedAt: trialStart.toISOString(),
         expiresAt: trialExpires.toISOString(),
         trialUsed: true,
+        creditsLimit: defaultCreds,
+        creditsUsed: 0,
       });
       const pendingUpdate = await resolvePendingUpdate(productCode, appVer);
       return res.json({
@@ -678,10 +731,11 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         }
       }
 
+      const defaultCredsAct = await resolveDefaultCreditsLimit();
       const mUpd = await query(
         `INSERT INTO mba_desktop_machines
-          (product_code, hwid_hash, pc_name, os_info, app_version, ip_address, country, status, trial_used, license_key, license_activated_at, customer_name, customer_contact, last_seen_at, last_heartbeat_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', true, $8, now(), $9, $10, now(), now())
+          (product_code, hwid_hash, pc_name, os_info, app_version, ip_address, country, status, trial_used, license_key, license_activated_at, credits_limit, credits_used, customer_name, customer_contact, last_seen_at, last_heartbeat_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', true, $8, now(), $9, 0, $10, $11, now(), now())
          ON CONFLICT (product_code, hwid_hash) DO UPDATE SET
            pc_name = COALESCE(NULLIF($3, ''), mba_desktop_machines.pc_name),
            os_info = COALESCE(NULLIF($4, ''), mba_desktop_machines.os_info),
@@ -695,15 +749,18 @@ export function mountDesktopAndAdminRoutes(app, deps) {
              CASE WHEN mba_desktop_machines.license_key = $8 THEN mba_desktop_machines.license_activated_at END,
              now()
            ),
-           customer_name = COALESCE(NULLIF($9, ''), mba_desktop_machines.customer_name),
-           customer_contact = COALESCE(NULLIF($10, ''), mba_desktop_machines.customer_contact),
+           customer_name = COALESCE(NULLIF($10, ''), mba_desktop_machines.customer_name),
+           customer_contact = COALESCE(NULLIF($11, ''), mba_desktop_machines.customer_contact),
            last_seen_at = now(),
            last_heartbeat_at = now()
-         RETURNING license_activated_at`,
-        [productCode, hwidHash, pcName, osInfo, appVer, ip, country, licenseKey, lic.customer_name || '', lic.customer_contact || '']
+         RETURNING license_activated_at, credits_limit, credits_used`,
+        [productCode, hwidHash, pcName, osInfo, appVer, ip, country, licenseKey, defaultCredsAct, lic.customer_name || '', lic.customer_contact || '']
       );
 
-      const actAt = mUpd?.rows?.[0]?.license_activated_at || lic.created_at || new Date().toISOString();
+      const actRow = mUpd?.rows?.[0] || {};
+      const actAt = actRow.license_activated_at || lic.created_at || new Date().toISOString();
+      const actCredLim = Number(actRow.credits_limit ?? defaultCredsAct);
+      const actCredUsd = Number(actRow.credits_used ?? 0);
       await logActivity({ product: productCode, eventType: 'license_activated', hwid: hwidHash, pcName, req, details: { plan: lic.plan_name } });
       const cert = buildSignedCert({
         product: productCode,
@@ -714,6 +771,8 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         expiresAt: lic.expires_at,
         licenseKey,
         trialUsed: true,
+        creditsLimit: actCredLim,
+        creditsUsed: actCredUsd,
       });
       const pendingUpdate = await resolvePendingUpdate(productCode, appVer);
       return res.json({
@@ -760,6 +819,9 @@ export function mountDesktopAndAdminRoutes(app, deps) {
           plan: ent.plan || null,
           activated_at: ent.activatedAt ? new Date(ent.activatedAt).toISOString() : null,
           expires_at: ent.expiresAt ? new Date(ent.expiresAt).toISOString() : null,
+          credits_limit: ent.creditsLimit,
+          credits_used: ent.creditsUsed,
+          credits_remaining: ent.creditsRemaining,
           server_utc: Math.floor(Date.now() / 1000),
         });
       }
@@ -773,6 +835,8 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         expiresAt: ent.expiresAt,
         licenseKey: ent.licenseKey || '',
         trialUsed: true,
+        creditsLimit: ent.creditsLimit,
+        creditsUsed: ent.creditsUsed,
       });
       const pendingUpdate = await resolvePendingUpdate(productCode, appVer);
       return res.json({ ok: true, allowed: true, code: ent.code, ...cert, server_utc: cert.payload.server_utc, update: pendingUpdate });
@@ -925,6 +989,10 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         };
       });
 
+      const totalCreditsUsed = machines.reduce((acc, m) => acc + Math.max(0, Number(m.credits_used || 0)), 0);
+      const totalCreditsLimit = machines.reduce((acc, m) => acc + Math.max(0, Number(m.credits_limit ?? DEFAULT_DESKTOP_CREDITS)), 0);
+      const exhaustedPcs = machines.filter((m) => Number(m.credits_used || 0) >= Number(m.credits_limit ?? DEFAULT_DESKTOP_CREDITS)).length;
+
       return res.json({
         ok: true,
         kpis: {
@@ -945,6 +1013,9 @@ export function mountDesktopAndAdminRoutes(app, deps) {
           online_now: onlineNow,
           online_desktop: onlineDesktop,
           online_saas: onlineSaas,
+          total_credits_used: totalCreditsUsed,
+          total_credits_limit: totalCreditsLimit,
+          exhausted_pcs: exhaustedPcs,
         },
         web_trial_summary: {
           total: ipTrials.length,
@@ -1052,12 +1123,19 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         .map((m) => {
           const linkedLic = m.license_key ? licByKey.get(m.license_key) : null;
           const hbMs = m.last_heartbeat_at ? new Date(m.last_heartbeat_at).getTime() : 0;
+          const cLimit = Math.max(0, Number(m.credits_limit ?? DEFAULT_DESKTOP_CREDITS));
+          const cUsed = Math.max(0, Number(m.credits_used ?? 0));
+          const cRem = Math.max(0, cLimit - cUsed);
           return {
             ...m,
             online: hbMs >= fifteenMinAgo,
             activated_at: m.license_activated_at || (linkedLic ? linkedLic.created_at : null) || m.trial_started_at || m.first_seen_at || null,
             effective_expires_at: linkedLic ? linkedLic.expires_at : (m.trial_expires_at || null),
             plan_name: linkedLic ? linkedLic.plan_name : (m.trial_used ? '3-Day Free Trial' : ''),
+            credits_limit: cLimit,
+            credits_used: cUsed,
+            credits_remaining: cRem,
+            credits_pct: cLimit > 0 ? Math.min(100, Math.round((cUsed / cLimit) * 100)) : 100,
           };
         });
 
@@ -1180,6 +1258,42 @@ export function mountDesktopAndAdminRoutes(app, deps) {
           [license_key, String(addDays)]
         );
         return res.json({ ok: true, message: `Extended license by ${addDays} day(s).` });
+      }
+      if (action === 'add_credits' && hwid_hash) {
+        const addAmt = Math.max(100, Math.min(10000000, parseInt(String(req.body?.amount ?? 50000), 10) || 50000));
+        await query(
+          `UPDATE mba_desktop_machines
+           SET credits_limit = COALESCE(credits_limit, $3) + $4, credits_updated_at = now()
+           WHERE product_code = $1 AND hwid_hash = $2`,
+          [prod, hwid_hash.toUpperCase(), DEFAULT_DESKTOP_CREDITS, addAmt]
+        );
+        await logActivity({ product: prod, eventType: 'admin_credits_added', hwid: hwid_hash, req, details: { amount: addAmt } });
+        return res.json({ ok: true, message: `Added +${addAmt.toLocaleString()} credits to PC.` });
+      }
+      if (action === 'set_credits' && hwid_hash) {
+        const limAmt = Math.max(0, Math.min(50000000, parseInt(String(req.body?.credits_limit ?? DEFAULT_DESKTOP_CREDITS), 10) || 0));
+        const usedAmt = req.body?.credits_used !== undefined ? Math.max(0, parseInt(String(req.body.credits_used), 10) || 0) : null;
+        if (usedAmt !== null) {
+          await query(
+            `UPDATE mba_desktop_machines SET credits_limit = $3, credits_used = $4, credits_updated_at = now() WHERE product_code = $1 AND hwid_hash = $2`,
+            [prod, hwid_hash.toUpperCase(), limAmt, usedAmt]
+          );
+        } else {
+          await query(
+            `UPDATE mba_desktop_machines SET credits_limit = $3, credits_updated_at = now() WHERE product_code = $1 AND hwid_hash = $2`,
+            [prod, hwid_hash.toUpperCase(), limAmt]
+          );
+        }
+        await logActivity({ product: prod, eventType: 'admin_credits_set', hwid: hwid_hash, req, details: { credits_limit: limAmt, credits_used: usedAmt } });
+        return res.json({ ok: true, message: `Updated PC credits limit to ${limAmt.toLocaleString()}.` });
+      }
+      if (action === 'reset_credits' && hwid_hash) {
+        await query(
+          `UPDATE mba_desktop_machines SET credits_used = 0, credits_updated_at = now() WHERE product_code = $1 AND hwid_hash = $2`,
+          [prod, hwid_hash.toUpperCase()]
+        );
+        await logActivity({ product: prod, eventType: 'admin_credits_reset', hwid: hwid_hash, req });
+        return res.json({ ok: true, message: 'Reset PC credits usage to 0.' });
       }
       return res.status(400).json({ ok: false, error: 'Unsupported action or missing identifiers.' });
     } catch (err) {
@@ -1406,5 +1520,5 @@ export function mountDesktopAndAdminRoutes(app, deps) {
     }
   });
 
-  return { requireAdmin, computeSaasDomainHash8 };
+  return { requireAdmin, computeSaasDomainHash8, evaluateMachineEntitlement };
 }

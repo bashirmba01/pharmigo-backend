@@ -477,6 +477,11 @@
             <span id="kpiDemoReqs" class="kpi-val" style="color:#fbbf24">0</span>
             <span id="kpiDemoSub" class="kpi-sub">0 waiting approval</span>
           </div>
+          <div class="card highlight-cyan">
+            <span class="kpi-label">SynVoice Premium Credits</span>
+            <span id="kpiCreditsUsed" class="kpi-val" style="color:#38bdf8">0</span>
+            <span id="kpiCreditsSub" class="kpi-sub">100,000 cap / user · 0 exhausted</span>
+          </div>
         </div>
 
         <!-- LIVE WEB TRIALS (PER-IP 1-MONTH GEO TELEMETRY) -->
@@ -824,13 +829,30 @@
           </div>
           <button type="button" id="btnIssueV2Top" class="btn btn-primary">+ Issue V2 Desktop Key</button>
         </div>
+
+        <div class="card" style="margin-bottom:4px">
+          <div class="card-hdr">
+            <div>
+              <h3>SynVoice Master Key Pool &amp; 100,000 Credit Quota</h3>
+              <span id="synPoolSummary" class="kpi-sub">Keys stored server-side ONLY (never bundled inside user installers). Default quota: 100,000 credits per PC.</span>
+            </div>
+            <button type="button" id="btnRefreshSynPool" class="btn btn-sm">Check Key Balances</button>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+            <input id="inSynPoolKey" class="search-input" style="flex:1;min-width:260px" type="text" placeholder="Paste master SynVoice API key(s) comma-separated (kept secret on server)..." />
+            <input id="inSynDefaultLimit" class="search-input" style="width:155px" type="number" min="0" step="1000" value="100000" title="Default included credits per PC" />
+            <button type="button" id="btnAddSynPoolKey" class="btn btn-emerald">Save Server Key / Cap</button>
+          </div>
+          <div id="synPoolBadges" style="display:flex;gap:8px;flex-wrap:wrap"></div>
+        </div>
+
         <div class="card">
-          <div class="card-hdr"><h3>Registered Desktop PCs (Trials &amp; Licensed)</h3></div>
+          <div class="card-hdr"><h3>Registered Desktop PCs (Trials, Paid &amp; 100k Credit Usage)</h3></div>
           <div tabindex="0" role="region" aria-labelledby="tbl-machines-cap" class="table-wrapper">
             <table>
-              <caption id="tbl-machines-cap" style="text-align:left;padding:8px 12px;color:var(--muted)">Hardware-bound desktop PCs</caption>
+              <caption id="tbl-machines-cap" style="text-align:left;padding:8px 12px;color:var(--muted)">Hardware-bound desktop PCs &amp; SynVoice Credits</caption>
               <thead>
-                <tr><th>HWID Hash</th><th>Product</th><th>PC / OS</th><th>Customer</th><th>Status</th><th>Active Period &amp; Remaining</th><th>Actions</th></tr>
+                <tr><th>HWID Hash</th><th>Product</th><th>PC / OS</th><th>Customer</th><th>Status</th><th>SynVoice Credits (100k Cap)</th><th>Active Period &amp; Remaining</th><th>Actions</th></tr>
               </thead>
               <tbody id="tbodyMachines"></tbody>
             </table>
@@ -1993,7 +2015,7 @@
         const visSiteEl = document.getElementById('visSiteFilter');
         const visSite = visSiteEl ? visSiteEl.value : 'ALL';
 
-        const [ov, pay, mach, relData, legData, visData, demoData] = await Promise.all([
+        const [ov, pay, mach, relData, legData, visData, demoData, synCfg] = await Promise.all([
           apiFetch(`/api/v2/admin/dashboard/overview?product=${encodeURIComponent(product)}&days=${encodeURIComponent(days)}`),
           apiFetch(`/api/v2/admin/dashboard/payments?product=${encodeURIComponent(product)}&days=${encodeURIComponent(days)}`),
           apiFetch(`/api/v2/admin/machines?product=${encodeURIComponent(product)}&q=${encodeURIComponent(q)}`),
@@ -2001,6 +2023,7 @@
           apiFetch(`/api/v2/admin/legacy-keys?product=${encodeURIComponent(product)}&q=${encodeURIComponent(q)}`).catch(() => ({ keys: [] })),
           apiFetch(`/api/v2/admin/analytics/visitors?days=${encodeURIComponent(days)}&product=${encodeURIComponent(product)}&site=${encodeURIComponent(visSite)}`).catch(() => null),
           apiFetch(`/api/v2/admin/demo-requests?product=${encodeURIComponent(product)}&q=${encodeURIComponent(q)}`).catch(() => ({ requests: [] })),
+          apiFetch('/api/v2/admin/synvoice/config').catch(() => null),
         ]);
 
         // Overview KPIs
@@ -2036,6 +2059,41 @@
         const pendingDemos = demoRowsAll.filter((d) => d.status === 'pending_approval').length;
         setTxt('kpiDemoReqs', demoRowsAll.length);
         setTxt('kpiDemoSub', `${pendingDemos} pending · ${demoRowsAll.filter((d) => d.status === 'trial_active').length} trial active`);
+        setTxt('kpiCreditsUsed', Number(ov.kpis.total_credits_used || 0).toLocaleString());
+        setTxt('kpiCreditsSub', `Cap ${Number(ov.kpis.total_credits_limit || 0).toLocaleString()} total · ${ov.kpis.exhausted_pcs || 0} exhausted`);
+
+        // SynVoice Server Pool Widget
+        const synBox = document.getElementById('synPoolBadges');
+        const synSum = document.getElementById('synPoolSummary');
+        const synDefIn = document.getElementById('inSynDefaultLimit');
+        if (synCfg && synBox) {
+          if (synDefIn && document.activeElement !== synDefIn && synCfg.default_credits_limit !== undefined) {
+            synDefIn.value = String(synCfg.default_credits_limit);
+          }
+          if (synSum) {
+            synSum.textContent = `Server-only master keys: ${synCfg.keys_count || 0} (${synCfg.db_keys_count || 0} DB, ${synCfg.env_keys_count || 0} Env) · Default Cap: ${Number(synCfg.default_credits_limit || 100000).toLocaleString()} credits/PC`;
+          }
+          synBox.replaceChildren();
+          (synCfg.statuses || []).forEach((st) => {
+            const chip = el('div', 'feed-item');
+            chip.style.cssText = 'padding:6px 10px;gap:8px;align-items:center;display:inline-flex;border-radius:10px;border:1px solid var(--border)';
+            const balTxt = st.credits_balance !== null && st.credits_balance !== undefined ? `${Number(st.credits_balance).toLocaleString()} bal` : st.plan_name;
+            chip.appendChild(el('span', `tag ${st.ok ? 'tag-active' : 'tag-revoked'} mono`, `${st.masked} · ${balTxt} (${st.source})`));
+            if (st.removable) {
+              const rmB = el('button', 'btn btn-sm btn-danger', '×');
+              rmB.type = 'button';
+              rmB.addEventListener('click', async () => {
+                await apiFetch('/api/v2/admin/synvoice/config', { method: 'POST', body: JSON.stringify({ action: 'remove_index', index: st.index }) });
+                await refreshAll();
+              });
+              chip.appendChild(rmB);
+            }
+            synBox.appendChild(chip);
+          });
+          if (!(synCfg.statuses || []).length) {
+            synBox.appendChild(el('div', 'kpi-sub', 'No master SynVoice API key stored on server yet — paste key above or set SYNVOICE_API_KEYS in Render env.'));
+          }
+        }
 
         const liveBadgeEl = document.getElementById('navLiveWatchBadge');
         if (liveBadgeEl) {
@@ -2390,6 +2448,25 @@
           tr.appendChild(el('td', '', `${m.pc_name || 'PC'} (${m.os_info || ''})`, 'PC / OS'));
           tr.appendChild(el('td', '', m.customer_name || m.customer_contact || '-', 'Customer'));
           const tdSt = el('td', '', null, 'Status'); tdSt.appendChild(el('span', `tag tag-${m.status}`, m.status)); tr.appendChild(tdSt);
+
+          // SynVoice 100k Credit Progress Cell
+          const cLim = Number(m.credits_limit ?? 100000);
+          const cUsd = Number(m.credits_used ?? 0);
+          const cRem = Math.max(0, Number(m.credits_remaining ?? (cLim - cUsd)));
+          const cPct = cLim > 0 ? Math.min(100, Math.round((cUsd / cLim) * 100)) : 100;
+          const tdCr = el('td', '', null, 'SynVoice Credits');
+          tdCr.appendChild(el('div', 'mono', `${cUsd.toLocaleString()} / ${cLim.toLocaleString()}`));
+          const barWrap = document.createElement('div');
+          barWrap.style.cssText = 'width:130px;height:6px;background:rgba(148,163,184,0.18);border-radius:999px;overflow:hidden;margin:4px 0';
+          const barIn = document.createElement('div');
+          barIn.style.cssText = `height:100%;width:${cPct}%;background:${cRem <= 0 ? '#fb7185' : (cPct >= 75 ? '#fbbf24' : '#34d399')}`;
+          barWrap.appendChild(barIn);
+          tdCr.appendChild(barWrap);
+          const remSub = el('div', 'tl-meta', cRem <= 0 ? 'EXHAUSTED (0 left)' : `${cRem.toLocaleString()} left`);
+          if (cRem <= 0) remSub.style.color = '#fb7185';
+          tdCr.appendChild(remSub);
+          tr.appendChild(tdCr);
+
           const mStart = m.activated_at || m.license_activated_at || m.trial_started_at || m.first_seen_at;
           const mExp = m.effective_expires_at || m.trial_expires_at;
           const mExtra = [
@@ -2416,7 +2493,26 @@
             document.getElementById('issName').value = m.customer_name || m.pc_name || 'Customer';
             dlgIssue.showModal();
           });
-          tdAct.append(bBan, bKey);
+          const bAddCr = el('button', 'btn btn-sm btn-emerald', '+50k');
+          bAddCr.type = 'button';
+          bAddCr.style.marginLeft = '4px';
+          bAddCr.title = 'Add +50,000 SynVoice Credits to this PC';
+          bAddCr.addEventListener('click', () => doMachineAction({
+            action: 'add_credits',
+            product_code: m.product_code,
+            hwid_hash: m.hwid_hash,
+            amount: 50000,
+          }));
+          const bRstCr = el('button', 'btn btn-sm', 'Reset 0');
+          bRstCr.type = 'button';
+          bRstCr.style.marginLeft = '4px';
+          bRstCr.title = 'Reset credits_used back to 0';
+          bRstCr.addEventListener('click', () => doMachineAction({
+            action: 'reset_credits',
+            product_code: m.product_code,
+            hwid_hash: m.hwid_hash,
+          }));
+          tdAct.append(bBan, bKey, bAddCr, bRstCr);
           tr.appendChild(tdAct);
           tbMach.appendChild(tr);
         });
@@ -2903,6 +2999,26 @@
       });
 
       document.getElementById('btnRefreshAll').addEventListener('click', refreshAll);
+      const btnSynSave = document.getElementById('btnAddSynPoolKey');
+      if (btnSynSave) {
+        btnSynSave.addEventListener('click', async () => {
+          try {
+            const rawKeys = (document.getElementById('inSynPoolKey')?.value || '').trim();
+            const defLim = Number(document.getElementById('inSynDefaultLimit')?.value || 100000);
+            await apiFetch('/api/v2/admin/synvoice/config', {
+              method: 'POST',
+              body: JSON.stringify({ action: 'add', keys: rawKeys || undefined, default_credits_limit: defLim }),
+            });
+            if (document.getElementById('inSynPoolKey')) document.getElementById('inSynPoolKey').value = '';
+            await refreshAll();
+            showToast('SynVoice server key pool & default credit quota saved.');
+          } catch (err) {
+            showToast(err.message || 'Failed saving SynVoice config', true);
+          }
+        });
+      }
+      const btnSynRef = document.getElementById('btnRefreshSynPool');
+      if (btnSynRef) btnSynRef.addEventListener('click', refreshAll);
       document.getElementById('productFilter').addEventListener('change', refreshAll);
       document.getElementById('daysRange').addEventListener('change', refreshAll);
       document.getElementById('globalSearch').addEventListener('input', refreshAll);

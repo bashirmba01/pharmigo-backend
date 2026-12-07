@@ -11,6 +11,7 @@ import { query, initSchema } from './db.js';
 import { mountDesktopAndAdminRoutes } from './desktop_licensing.js';
 import { mountSaasAiRoutes } from './saasAiCopilot.js';
 import { mountAnalyticsAndDemoRoutes } from './analytics_and_demos.js';
+import { mountSynvoiceProxyRoutes } from './synvoice_proxy.js';
 
 const __filename_idx = fileURLToPath(import.meta.url);
 const __dirname_idx = path.dirname(__filename_idx);
@@ -2616,7 +2617,8 @@ app.post('/api/shopigo/sync-batch', async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 // 7. MBA SOFTHUB DESKTOP HWID TRIAL/LICENSE V2 + ADMIN DASHBOARD
 // ─────────────────────────────────────────────────────────────
-const { requireAdmin, computeSaasDomainHash8 } = mountDesktopAndAdminRoutes(app, { query, jwtSecret: JWT_SECRET });
+const { requireAdmin, computeSaasDomainHash8, evaluateMachineEntitlement } = mountDesktopAndAdminRoutes(app, { query, jwtSecret: JWT_SECRET });
+mountSynvoiceProxyRoutes(app, { query, requireAdmin, evaluateMachineEntitlement });
 mountAnalyticsAndDemoRoutes(app, {
   query,
   requireAdmin,
