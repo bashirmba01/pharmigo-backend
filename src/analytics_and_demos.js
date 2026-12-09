@@ -200,7 +200,7 @@ function slugifyShopName(rawShop) {
 }
 
 const ERP_PORTAL_HOSTS = {
-  PHM: 'pharmigo.mbasofthub.com',
+  PHM: 'pharma.mbasofthub.com',
   SCH: 'school.mbasofthub.com',
   RES: 'restaurant.mbasofthub.com',
   SHP: 'shopigo.mbasofthub.com',
