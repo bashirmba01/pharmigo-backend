@@ -354,7 +354,9 @@
     thead { position: sticky; inset-block-start: 0; z-index: 2; background: var(--panel-2); }
     th, td { padding: 8px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
     td.key-trunc { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
-    td[data-label="Controls"], td[data-label="Actions"] { white-space: normal; min-width: 145px; }
+    td[data-label="Controls"], td[data-label="Actions"] { white-space: nowrap; min-width: max-content; }
+    .act-row { display: inline-flex; align-items: center; gap: 5px; flex-wrap: nowrap; white-space: nowrap; }
+    td[data-label="Controls"] .btn, td[data-label="Actions"] .btn { white-space: nowrap; flex-shrink: 0; }
     th { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
     tbody th {
       position: sticky; inset-inline-start: 0; z-index: 1; background: var(--panel);
@@ -366,6 +368,8 @@
       tr { margin-block-end: 12px; border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
       tbody th { position: sticky; inset-block-start: 0; z-index: 2; border-bottom: 1px solid var(--border); }
       td { white-space: normal; }
+      td[data-label="Controls"], td[data-label="Actions"] { white-space: normal; min-width: 0; }
+      .act-row { flex-wrap: wrap; }
       td.key-trunc { max-width: none; overflow: visible; word-break: break-all; }
       td[data-label]::before { content: attr(data-label) ": "; font-weight: 700; color: var(--muted); }
     }
@@ -2922,22 +2926,30 @@
           tr.appendChild(el('td', '', m.customer_name || m.customer_contact || '-', 'Customer'));
           const tdSt = el('td', '', null, 'Status'); tdSt.appendChild(el('span', `tag tag-${m.status}`, m.status)); tr.appendChild(tdSt);
 
-          // SynVoice 100k Credit Progress Cell
-          const cLim = Number(m.credits_limit ?? 100000);
-          const cUsd = Number(m.credits_used ?? 0);
-          const cRem = Math.max(0, Number(m.credits_remaining ?? (cLim - cUsd)));
-          const cPct = cLim > 0 ? Math.min(100, Math.round((cUsd / cLim) * 100)) : 100;
+          const prodCode = String(m.product_code || '').toUpperCase();
+          const usesCredits = (prodCode === 'BADUB' && m.uses_credits !== false);
+
+          // SynVoice 100k Credit Progress Cell (BA Dub Studio Pro ONLY; BA Clip Studio does not use credits)
           const tdCr = el('td', '', null, 'SynVoice Credits');
-          tdCr.appendChild(el('div', 'mono', `${cUsd.toLocaleString()} / ${cLim.toLocaleString()}`));
-          const barWrap = document.createElement('div');
-          barWrap.style.cssText = 'width:130px;height:6px;background:rgba(148,163,184,0.18);border-radius:999px;overflow:hidden;margin:4px 0';
-          const barIn = document.createElement('div');
-          barIn.style.cssText = `height:100%;width:${cPct}%;background:${cRem <= 0 ? '#fb7185' : (cPct >= 75 ? '#fbbf24' : '#34d399')}`;
-          barWrap.appendChild(barIn);
-          tdCr.appendChild(barWrap);
-          const remSub = el('div', 'tl-meta', cRem <= 0 ? 'EXHAUSTED (0 left)' : `${cRem.toLocaleString()} left`);
-          if (cRem <= 0) remSub.style.color = '#fb7185';
-          tdCr.appendChild(remSub);
+          if (usesCredits) {
+            const cLim = Number(m.credits_limit ?? 100000);
+            const cUsd = Number(m.credits_used ?? 0);
+            const cRem = Math.max(0, Number(m.credits_remaining ?? (cLim - cUsd)));
+            const cPct = cLim > 0 ? Math.min(100, Math.round((cUsd / cLim) * 100)) : 100;
+            tdCr.appendChild(el('div', 'mono', `${cUsd.toLocaleString()} / ${cLim.toLocaleString()}`));
+            const barWrap = document.createElement('div');
+            barWrap.style.cssText = 'width:130px;height:6px;background:rgba(148,163,184,0.18);border-radius:999px;overflow:hidden;margin:4px 0';
+            const barIn = document.createElement('div');
+            barIn.style.cssText = `height:100%;width:${cPct}%;background:${cRem <= 0 ? '#fb7185' : (cPct >= 75 ? '#fbbf24' : '#34d399')}`;
+            barWrap.appendChild(barIn);
+            tdCr.appendChild(barWrap);
+            const remSub = el('div', 'tl-meta', cRem <= 0 ? 'EXHAUSTED (0 left)' : `${cRem.toLocaleString()} left`);
+            if (cRem <= 0) remSub.style.color = '#fb7185';
+            tdCr.appendChild(remSub);
+          } else {
+            tdCr.appendChild(el('span', 'rem-pill rem-muted', 'N/A · BA Dub only'));
+            tdCr.appendChild(el('div', 'tl-meta', 'No voice credits used'));
+          }
           tr.appendChild(tdCr);
 
           const mStart = m.activated_at || m.license_activated_at || m.trial_started_at || m.first_seen_at;
@@ -2950,6 +2962,7 @@
           ].filter(Boolean).join(' · ');
           tr.appendChild(makeTimelineTd({ label: 'Active Period & Remaining', startAt: mStart, expiresAt: mExp, status: m.status, extraLine: mExtra }));
           const tdAct = el('td', '', null, 'Actions');
+          const actRow = el('div', 'act-row');
           const bBan = el('button', `btn btn-sm ${m.status === 'banned' ? 'btn-emerald' : 'btn-danger'}`, m.status === 'banned' ? 'Restore' : 'Ban');
           bBan.type = 'button';
           bBan.addEventListener('click', () => doMachineAction({
@@ -2959,33 +2972,34 @@
           }));
           const bKey = el('button', 'btn btn-sm', 'Issue Key');
           bKey.type = 'button';
-          bKey.style.marginLeft = '4px';
           bKey.addEventListener('click', () => {
             document.getElementById('issProd').value = m.product_code;
             document.getElementById('issHwid').value = m.hwid_hash;
             document.getElementById('issName').value = m.customer_name || m.pc_name || 'Customer';
             dlgIssue.showModal();
           });
-          const bAddCr = el('button', 'btn btn-sm btn-emerald', '+50k');
-          bAddCr.type = 'button';
-          bAddCr.style.marginLeft = '4px';
-          bAddCr.title = 'Add +50,000 SynVoice Credits to this PC';
-          bAddCr.addEventListener('click', () => doMachineAction({
-            action: 'add_credits',
-            product_code: m.product_code,
-            hwid_hash: m.hwid_hash,
-            amount: 50000,
-          }));
-          const bRstCr = el('button', 'btn btn-sm', 'Reset 0');
-          bRstCr.type = 'button';
-          bRstCr.style.marginLeft = '4px';
-          bRstCr.title = 'Reset credits_used back to 0';
-          bRstCr.addEventListener('click', () => doMachineAction({
-            action: 'reset_credits',
-            product_code: m.product_code,
-            hwid_hash: m.hwid_hash,
-          }));
-          tdAct.append(bBan, bKey, bAddCr, bRstCr);
+          actRow.append(bBan, bKey);
+          if (usesCredits) {
+            const bAddCr = el('button', 'btn btn-sm btn-emerald', '+50k');
+            bAddCr.type = 'button';
+            bAddCr.title = 'Add +50,000 SynVoice Credits to this PC';
+            bAddCr.addEventListener('click', () => doMachineAction({
+              action: 'add_credits',
+              product_code: m.product_code,
+              hwid_hash: m.hwid_hash,
+              amount: 50000,
+            }));
+            const bRstCr = el('button', 'btn btn-sm', 'Reset 0');
+            bRstCr.type = 'button';
+            bRstCr.title = 'Reset credits_used back to 0';
+            bRstCr.addEventListener('click', () => doMachineAction({
+              action: 'reset_credits',
+              product_code: m.product_code,
+              hwid_hash: m.hwid_hash,
+            }));
+            actRow.append(bAddCr, bRstCr);
+          }
+          tdAct.appendChild(actRow);
           tr.appendChild(tdAct);
           tbMach.appendChild(tr);
         });
@@ -3004,25 +3018,24 @@
           const tdSt = el('td', '', null, 'Status'); tdSt.appendChild(el('span', `tag tag-${l.status}`, l.status)); tr.appendChild(tdSt);
           tr.appendChild(makeTimelineTd({ label: 'Duration & Remaining', startAt: l.created_at, expiresAt: l.expires_at, status: l.status }));
           const tdAct = el('td', '', null, 'Actions');
+          const actRow = el('div', 'act-row');
           const bCopy = el('button', 'btn btn-sm', 'Copy');
           bCopy.type = 'button';
           bCopy.addEventListener('click', (e) => copyWithFeedback(e.currentTarget, l.license_key || '', 'Copy'));
           const bRev = el('button', `btn btn-sm ${l.status === 'active' ? 'btn-danger' : 'btn-emerald'}`, l.status === 'active' ? 'Revoke' : 'Restore');
           bRev.type = 'button';
-          bRev.style.marginLeft = '4px';
           bRev.addEventListener('click', () => doMachineAction({
             action: l.status === 'active' ? 'revoke_license' : 'activate_license',
             license_key: l.license_key,
           }));
           const bUnbind = el('button', 'btn btn-sm', 'Unbind');
           bUnbind.type = 'button';
-          bUnbind.style.marginLeft = '4px';
           bUnbind.addEventListener('click', () => doMachineAction({ action: 'unbind_hwid', license_key: l.license_key }));
           const bExt = el('button', 'btn btn-sm', '+30d');
           bExt.type = 'button';
-          bExt.style.marginLeft = '4px';
           bExt.addEventListener('click', () => doMachineAction({ action: 'extend_license', license_key: l.license_key, extend_days: 30 }));
-          tdAct.append(bCopy, bRev, bUnbind, bExt);
+          actRow.append(bCopy, bRev, bUnbind, bExt);
+          tdAct.appendChild(actRow);
           tr.appendChild(tdAct);
           tbLic.appendChild(tr);
         });

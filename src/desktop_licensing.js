@@ -989,9 +989,10 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         };
       });
 
-      const totalCreditsUsed = machines.reduce((acc, m) => acc + Math.max(0, Number(m.credits_used || 0)), 0);
-      const totalCreditsLimit = machines.reduce((acc, m) => acc + Math.max(0, Number(m.credits_limit ?? DEFAULT_DESKTOP_CREDITS)), 0);
-      const exhaustedPcs = machines.filter((m) => Number(m.credits_used || 0) >= Number(m.credits_limit ?? DEFAULT_DESKTOP_CREDITS)).length;
+      const dubMachines = machines.filter((m) => String(m.product_code || '').toUpperCase() === 'BADUB');
+      const totalCreditsUsed = dubMachines.reduce((acc, m) => acc + Math.max(0, Number(m.credits_used || 0)), 0);
+      const totalCreditsLimit = dubMachines.reduce((acc, m) => acc + Math.max(0, Number(m.credits_limit ?? DEFAULT_DESKTOP_CREDITS)), 0);
+      const exhaustedPcs = dubMachines.filter((m) => Number(m.credits_used || 0) >= Number(m.credits_limit ?? DEFAULT_DESKTOP_CREDITS)).length;
 
       return res.json({
         ok: true,
@@ -1123,19 +1124,21 @@ export function mountDesktopAndAdminRoutes(app, deps) {
         .map((m) => {
           const linkedLic = m.license_key ? licByKey.get(m.license_key) : null;
           const hbMs = m.last_heartbeat_at ? new Date(m.last_heartbeat_at).getTime() : 0;
-          const cLimit = Math.max(0, Number(m.credits_limit ?? DEFAULT_DESKTOP_CREDITS));
-          const cUsed = Math.max(0, Number(m.credits_used ?? 0));
-          const cRem = Math.max(0, cLimit - cUsed);
+          const usesCredits = String(m.product_code || '').toUpperCase() === 'BADUB';
+          const cLimit = usesCredits ? Math.max(0, Number(m.credits_limit ?? DEFAULT_DESKTOP_CREDITS)) : 0;
+          const cUsed = usesCredits ? Math.max(0, Number(m.credits_used ?? 0)) : 0;
+          const cRem = usesCredits ? Math.max(0, cLimit - cUsed) : 0;
           return {
             ...m,
             online: hbMs >= fifteenMinAgo,
             activated_at: m.license_activated_at || (linkedLic ? linkedLic.created_at : null) || m.trial_started_at || m.first_seen_at || null,
             effective_expires_at: linkedLic ? linkedLic.expires_at : (m.trial_expires_at || null),
             plan_name: linkedLic ? linkedLic.plan_name : (m.trial_used ? '3-Day Free Trial' : ''),
+            uses_credits: usesCredits,
             credits_limit: cLimit,
             credits_used: cUsed,
             credits_remaining: cRem,
-            credits_pct: cLimit > 0 ? Math.min(100, Math.round((cUsed / cLimit) * 100)) : 100,
+            credits_pct: usesCredits ? (cLimit > 0 ? Math.min(100, Math.round((cUsed / cLimit) * 100)) : 100) : 0,
           };
         });
 
@@ -1258,6 +1261,9 @@ export function mountDesktopAndAdminRoutes(app, deps) {
           [license_key, String(addDays)]
         );
         return res.json({ ok: true, message: `Extended license by ${addDays} day(s).` });
+      }
+      if ((action === 'add_credits' || action === 'set_credits' || action === 'reset_credits') && prod !== 'BADUB') {
+        return res.status(400).json({ ok: false, error: `SynVoice credits apply only to BA Dub Studio Pro (BADUB), not ${prod}.` });
       }
       if (action === 'add_credits' && hwid_hash) {
         const addAmt = Math.max(100, Math.min(10000000, parseInt(String(req.body?.amount ?? 50000), 10) || 50000));
