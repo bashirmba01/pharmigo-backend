@@ -1067,11 +1067,38 @@ app.post('/api/saas/activate-key', async (req, res) => {
   }
 });
 
-// 3b. Verify Portal Ownership for Admin Password / User ID Recovery
+// 3b. Tenant Profile Metadata & Verify Portal Ownership (License Key OR Registered Contact)
+app.get('/api/saas/tenant-profile', async (req, res) => {
+  try {
+    const domain = normalizeTenant(req.query?.domain || req.query?.tenant || req.headers['x-tenant-id']);
+    if (!domain) return res.status(400).json({ ok: false, error: 'domain is required' });
+    const [domRes, reqRes] = await Promise.all([
+      query(`SELECT domain, client_name, product_code, status, expires_at FROM saas_domains WHERE domain = $1 LIMIT 1`, [domain]).catch(() => ({ rows: [] })),
+      query(`SELECT shop_name, owner_name, city, product_code, trial_expires_at, status FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`, [domain.toLowerCase()]).catch(() => ({ rows: [] })),
+    ]);
+    const domRow = domRes.rows[0] || null;
+    const reqRow = reqRes.rows[0] || null;
+    if (!domRow && !reqRow) return res.json({ ok: false, domain });
+    return res.json({
+      ok: true,
+      domain,
+      shopName: reqRow?.shop_name || domRow?.client_name || '',
+      ownerName: reqRow?.owner_name || '',
+      city: reqRow?.city || '',
+      productCode: reqRow?.product_code || domRow?.product_code || 'PHM',
+      status: domRow?.status || reqRow?.status || 'trial',
+      expiresAt: domRow?.expires_at || reqRow?.trial_expires_at || null,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.post('/api/saas/verify-recovery', async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
     const rawKey = String(req.body?.licenseKey || req.body?.key || '').trim().toUpperCase();
+    const rawContact = String(req.body?.phoneOrEmail || req.body?.phone || req.body?.email || '').trim();
     const expectedProduct = String(req.body?.productCode || req.query?.product || '').toUpperCase();
     const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
     const country = String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || 'PK').trim().toUpperCase().slice(0, 8);
@@ -1082,28 +1109,56 @@ app.post('/api/saas/verify-recovery', async (req, res) => {
       return res.status(403).json({ ok: false, verified: false, message: 'This portal domain is revoked. Contact support@mbasofthub.com.' });
     }
 
-    if (!rawKey) {
-      return res.status(400).json({ ok: false, verified: false, message: 'Cloud License Key is required for verification.' });
+    if (!rawKey && !rawContact) {
+      return res.status(400).json({ ok: false, verified: false, message: 'Cloud License Key or Registered Phone/Email is required for verification.' });
     }
 
     let verified = false;
-    if (row && row.license_key && String(row.license_key).trim().toUpperCase() === rawKey && !evaluateSaasRow(row).isLocked) {
-      verified = true;
-    } else {
-      const check = verifySaasLicenseKeyServer(rawKey, domain, expectedProduct);
-      if (check.valid) verified = true;
+    let method = 'cloud_key';
+    if (rawKey) {
+      if (row && row.license_key && String(row.license_key).trim().toUpperCase() === rawKey && !evaluateSaasRow(row).isLocked) {
+        verified = true;
+      } else {
+        const check = verifySaasLicenseKeyServer(rawKey, domain, expectedProduct);
+        if (check.valid) verified = true;
+      }
+    }
+
+    if (!verified && rawContact) {
+      const contactLower = rawContact.toLowerCase();
+      const normDigits = (v) => {
+        const d = String(v || '').replace(/\D/g, '');
+        return d.length > 10 ? d.slice(-10) : d;
+      };
+      const contactDigits = normDigits(rawContact);
+      const reqRes = await query(
+        `SELECT phone, email FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 5`,
+        [domain.toLowerCase()]
+      ).catch(() => ({ rows: [] }));
+      for (const r of reqRes.rows) {
+        if (r.email && String(r.email).trim().toLowerCase() === contactLower) {
+          verified = true;
+          method = 'registered_email';
+          break;
+        }
+        if (contactDigits.length >= 7 && normDigits(r.phone) === contactDigits) {
+          verified = true;
+          method = 'registered_phone';
+          break;
+        }
+      }
     }
 
     if (!verified) {
-      return res.status(403).json({ ok: false, verified: false, message: 'Invalid or mismatched Cloud License Key for this domain.' });
+      return res.status(403).json({ ok: false, verified: false, message: 'No matching Cloud License Key or registered phone/email found for this shop portal.' });
     }
 
     await query(
       `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, country, details) VALUES ($1, 'saas_recovery_verified', $2, $3, $4, $5::jsonb)`,
-      [row?.product_code || expectedProduct || 'PHM', domain, ipAddr, country, JSON.stringify({ method: 'cloud_key' })]
+      [row?.product_code || expectedProduct || 'PHM', domain, ipAddr, country, JSON.stringify({ method })]
     ).catch(() => {});
 
-    return res.json({ ok: true, verified: true, domain });
+    return res.json({ ok: true, verified: true, domain, method });
   } catch (err) {
     return res.status(500).json({ ok: false, verified: false, error: err.message });
   }

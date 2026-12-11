@@ -367,15 +367,13 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
         }
       }
 
-      const demoUrl = `https://${portalHost}/?tenant=${encodeURIComponent(demoDomain)}&shop=${encodeURIComponent(shopName)}&trial=1`;
-
-      // Enforce strict 1-Trial-per-IP-per-ERP
       let trialGranted = false;
       let trialAlreadyUsed = false;
       let daysRemaining = 0;
       let expiresAt = null;
       let message = '';
 
+      // Enforce strict 1-Trial-per-IP-per-ERP
       const ipRes = await query(
         `SELECT * FROM saas_ip_trials WHERE ip_address = $1 AND product_code = $2 LIMIT 1`,
         [ipAddr, productCode]
@@ -436,6 +434,16 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
         }
       }
 
+      const demoUrl =
+        `https://${portalHost}/?tenant=${encodeURIComponent(demoDomain)}` +
+        `&shop=${encodeURIComponent(shopName)}` +
+        `&trial=1` +
+        `&owner=${encodeURIComponent(ownerName)}` +
+        `&phone=${encodeURIComponent(phone)}` +
+        (city ? `&city=${encodeURIComponent(city)}` : '') +
+        (email ? `&email=${encodeURIComponent(email)}` : '') +
+        (expiresAt ? `&exp=${encodeURIComponent(expiresAt)}` : '');
+
       const reqCode = `REQ-${productCode}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
       const insReq = await query(
         `INSERT INTO mba_demo_requests (
@@ -473,6 +481,10 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
         daysRemaining,
         expiresAt,
         location: [city, country].filter(Boolean).join(', '),
+        ownerName,
+        phone,
+        email,
+        city,
         request: insReq.rows[0],
         message,
       });
