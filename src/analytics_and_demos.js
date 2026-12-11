@@ -169,6 +169,8 @@ export async function initAnalyticsAndDemoSchema(query) {
       demo_url text NOT NULL DEFAULT '',
       phone text DEFAULT '',
       email text DEFAULT '',
+      admin_user text DEFAULT '',
+      admin_pass_hash text DEFAULT '',
       city text DEFAULT '',
       country text DEFAULT 'PK',
       plan_interest text DEFAULT '1-Month Free Trial',
@@ -184,6 +186,8 @@ export async function initAnalyticsAndDemoSchema(query) {
     )
   `);
   await query(`CREATE INDEX IF NOT EXISTS idx_mba_demo_requests_created ON mba_demo_requests (created_at DESC)`).catch(() => {});
+  await query(`ALTER TABLE mba_demo_requests ADD COLUMN IF NOT EXISTS admin_user text DEFAULT ''`).catch(() => {});
+  await query(`ALTER TABLE mba_demo_requests ADD COLUMN IF NOT EXISTS admin_pass_hash text DEFAULT ''`).catch(() => {});
 }
 
 function slugifyShopName(rawShop) {
@@ -337,6 +341,11 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
       const cityInput = String(body.city || '').trim().slice(0, 80);
       const planInterest = String(body.planInterest || '1-Month Free Trial').trim().slice(0, 60);
       const notes = String(body.notes || '').trim().slice(0, 400);
+      const customUser = String(body.adminUsername || '').trim().toLowerCase().slice(0, 40) || 'admin';
+      const rawCustomPass = String(body.adminPassword || '').trim().slice(0, 64);
+      const adminPassHash = rawCustomPass
+        ? crypto.createHash('sha256').update(`${demoDomain}:${rawCustomPass}`).digest('hex')
+        : '';
 
       if (!ownerName || ownerName.length < 2) {
         return res.status(400).json({ ok: false, error: 'Please enter your full name.' });
@@ -442,19 +451,20 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
         `&phone=${encodeURIComponent(phone)}` +
         (city ? `&city=${encodeURIComponent(city)}` : '') +
         (email ? `&email=${encodeURIComponent(email)}` : '') +
+        (customUser ? `&user=${encodeURIComponent(customUser)}` : '') +
         (expiresAt ? `&exp=${encodeURIComponent(expiresAt)}` : '');
 
       const reqCode = `REQ-${productCode}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
       const insReq = await query(
         `INSERT INTO mba_demo_requests (
            request_code, product_code, owner_name, shop_name, shop_slug, demo_domain, demo_url,
-           phone, email, city, country, plan_interest, notes, ip_address,
+           phone, email, admin_user, admin_pass_hash, city, country, plan_interest, notes, ip_address,
            trial_granted, trial_already_used, trial_expires_at, status
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
          RETURNING *`,
         [
           reqCode, productCode, ownerName, shopName, shopSlug, demoDomain, demoUrl,
-          phone, email, city, country, planInterest, notes, ipAddr,
+          phone, email, customUser, adminPassHash, city, country, planInterest, notes, ipAddr,
           trialGranted, trialAlreadyUsed, expiresAt ? new Date(`${expiresAt}T23:59:59Z`).toISOString() : null,
           trialGranted ? 'trial_active' : 'pending_approval',
         ]
@@ -478,8 +488,10 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
         demoUrl,
         trialGranted,
         trialAlreadyUsed,
+        trialStartDate: new Date().toISOString().slice(0, 10),
         daysRemaining,
         expiresAt,
+        adminUsername: customUser,
         location: [city, country].filter(Boolean).join(', '),
         ownerName,
         phone,

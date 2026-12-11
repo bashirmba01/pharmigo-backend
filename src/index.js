@@ -1098,7 +1098,7 @@ app.post('/api/saas/verify-recovery', async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
     const rawKey = String(req.body?.licenseKey || req.body?.key || '').trim().toUpperCase();
-    const rawContact = String(req.body?.phoneOrEmail || req.body?.phone || req.body?.email || '').trim();
+    const rawContact = String(req.body?.phoneOrEmail || req.body?.phone || req.body?.email || req.body?.contact || '').trim();
     const expectedProduct = String(req.body?.productCode || req.query?.product || '').toUpperCase();
     const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
     const country = String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || 'PK').trim().toUpperCase().slice(0, 8);
@@ -1161,6 +1161,92 @@ app.post('/api/saas/verify-recovery', async (req, res) => {
     return res.json({ ok: true, verified: true, domain, method });
   } catch (err) {
     return res.status(500).json({ ok: false, verified: false, error: err.message });
+  }
+});
+
+// Secure Email OTP Challenge & Tenant Credential Verification for Recovery & Trial Signups
+const recoveryOtpMap = new Map();
+
+app.post('/api/saas/request-recovery-otp', async (req, res) => {
+  try {
+    const domain = normalizeTenant(req.body?.domain || '');
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!domain || !email || !email.includes('@')) {
+      return res.status(400).json({ ok: false, message: 'Valid registered email address is required.' });
+    }
+    const reqRes = await query(
+      `SELECT email FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 5`,
+      [domain.toLowerCase()]
+    ).catch(() => ({ rows: [] }));
+    const matchedEmail = reqRes.rows.some((r) => r.email && String(r.email).trim().toLowerCase() === email);
+    if (!matchedEmail) {
+      return res.status(403).json({ ok: false, message: 'Registered email not found for this tenant. Use your Portal Cloud License Key (MBA-SAAS-...).' });
+    }
+    const resendKey = process.env.RESEND_API_KEY || '';
+    if (!resendKey) {
+      return res.status(400).json({ ok: false, message: 'Email OTP delivery is not configured on this server. Please verify using your Portal Cloud License Key (MBA-SAAS-...).' });
+    }
+    const otp = String(crypto.randomInt(100000, 999999));
+    recoveryOtpMap.set(`${domain}:${email}`, { otp, expiresAt: Date.now() + 10 * 60 * 1000 });
+    const mailRes = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${resendKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: process.env.RESEND_FROM || 'MBA SoftHub <noreply@mbasofthub.com>',
+        to: [email],
+        subject: `Admin Password Reset OTP (${domain})`,
+        text: `Your MBA SoftHub portal verification code for ${domain} is: ${otp} (valid for 10 minutes).`,
+      }),
+    });
+    if (!mailRes.ok) {
+      return res.status(502).json({ ok: false, message: 'Unable to send OTP email right now. Use your Cloud License Key (MBA-SAAS-...).' });
+    }
+    return res.json({ ok: true, message: `6-digit verification OTP sent to ${email}.` });
+  } catch (err) {
+    return res.status(500).json({ ok: false, message: err.message });
+  }
+});
+
+app.post('/api/saas/verify-recovery-otp', async (req, res) => {
+  try {
+    const domain = normalizeTenant(req.body?.domain || '');
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const otp = String(req.body?.otp || '').trim();
+    const rec = recoveryOtpMap.get(`${domain}:${email}`);
+    if (!rec || Date.now() > rec.expiresAt || rec.otp !== otp) {
+      return res.status(403).json({ ok: false, verified: false, message: 'Invalid or expired OTP code.' });
+    }
+    recoveryOtpMap.delete(`${domain}:${email}`);
+    return res.json({ ok: true, verified: true, domain, message: 'Email OTP verified! Set your new Admin password below.' });
+  } catch (err) {
+    return res.status(500).json({ ok: false, verified: false, message: err.message });
+  }
+});
+
+app.post('/api/saas/verify-tenant-login', async (req, res) => {
+  try {
+    const domain = normalizeTenant(req.body?.domain || '');
+    const username = String(req.body?.username || '').trim().toLowerCase();
+    const password = String(req.body?.password || '').trim();
+    if (!domain || !username || !password) {
+      return res.status(400).json({ ok: false, authenticated: false });
+    }
+    const r = await query(
+      `SELECT admin_user, admin_pass_hash, owner_name, phone, email FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
+      [domain.toLowerCase()]
+    ).catch(() => ({ rows: [] }));
+    const row = r.rows[0];
+    if (!row || !row.admin_pass_hash) {
+      return res.json({ ok: true, authenticated: false });
+    }
+    const passHash = crypto.createHash('sha256').update(`${domain}:${password}`).digest('hex');
+    const userOk = !row.admin_user || String(row.admin_user).toLowerCase() === username;
+    if (userOk && passHash === row.admin_pass_hash) {
+      return res.json({ ok: true, authenticated: true, adminUser: row.admin_user || 'admin', ownerName: row.owner_name || 'Administrator', phone: row.phone || '' });
+    }
+    return res.json({ ok: true, authenticated: false });
+  } catch (err) {
+    return res.status(500).json({ ok: false, authenticated: false, error: err.message });
   }
 });
 
