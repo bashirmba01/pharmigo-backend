@@ -342,10 +342,8 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
       const planInterest = String(body.planInterest || '1-Month Free Trial').trim().slice(0, 60);
       const notes = String(body.notes || '').trim().slice(0, 400);
       const customUser = String(body.adminUsername || '').trim().toLowerCase().slice(0, 40) || 'admin';
-      const rawCustomPass = String(body.adminPassword || '').trim().slice(0, 64);
-      const adminPassHash = rawCustomPass
-        ? crypto.createHash('sha256').update(`${demoDomain}:${rawCustomPass}`).digest('hex')
-        : '';
+      const defaultPwMap = { PHM: 'pharmigo123', SCH: 'madrasa@123', RES: 'admin123', SHP: 'admin123' };
+      const effectivePass = String(body.adminPassword || '').trim().slice(0, 64) || defaultPwMap[productCode] || 'admin123';
 
       if (!ownerName || ownerName.length < 2) {
         return res.status(400).json({ ok: false, error: 'Please enter your full name.' });
@@ -375,6 +373,8 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
           demoDomain = `${shopSlug}.${portalHost}`;
         }
       }
+
+      const adminPassHash = crypto.createHash('sha256').update(`${demoDomain}:${effectivePass}`).digest('hex');
 
       let trialGranted = false;
       let trialAlreadyUsed = false;
@@ -492,6 +492,8 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
         daysRemaining,
         expiresAt,
         adminUsername: customUser,
+        defaultPassword: defaultPwMap[productCode] || 'admin123',
+        changePasswordNote: 'You can change this username & password anytime inside Settings -> Account Security.',
         location: [city, country].filter(Boolean).join(', '),
         ownerName,
         phone,

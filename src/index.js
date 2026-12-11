@@ -1250,6 +1250,40 @@ app.post('/api/saas/verify-tenant-login', async (req, res) => {
   }
 });
 
+app.post('/api/saas/update-tenant-password', async (req, res) => {
+  try {
+    const domain = normalizeTenant(req.body?.domain || '');
+    const username = String(req.body?.username || 'admin').trim().toLowerCase().slice(0, 40) || 'admin';
+    const currentPassword = String(req.body?.currentPassword || '').trim();
+    const newPassword = String(req.body?.newPassword || '').trim().slice(0, 64);
+    if (!domain || !newPassword || newPassword.length < 4) {
+      return res.status(400).json({ ok: false, error: 'Domain and valid new password (min 4 chars) are required.' });
+    }
+    const r = await query(
+      `SELECT id, admin_user, admin_pass_hash FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
+      [domain.toLowerCase()]
+    ).catch(() => ({ rows: [] }));
+    const row = r.rows[0];
+    if (!row) {
+      return res.json({ ok: true, updated: false, message: 'Local password updated.' });
+    }
+    if (row.admin_pass_hash && currentPassword) {
+      const curHash = crypto.createHash('sha256').update(`${domain}:${currentPassword}`).digest('hex');
+      if (curHash !== row.admin_pass_hash) {
+        return res.status(403).json({ ok: false, error: 'Current password does not match.' });
+      }
+    }
+    const nextHash = crypto.createHash('sha256').update(`${domain}:${newPassword}`).digest('hex');
+    await query(
+      `UPDATE mba_demo_requests SET admin_user = $1, admin_pass_hash = $2, updated_at = now() WHERE id = $3`,
+      [username, nextHash, row.id]
+    );
+    return res.json({ ok: true, updated: true, adminUser: username });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // 4. Master Keygen Admin: List ALL Cloud SaaS Domains
 app.get('/api/saas/domains', async (req, res) => {
   if (!isMasterAuthorized(req)) {

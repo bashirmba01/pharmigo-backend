@@ -2784,14 +2784,17 @@
             tr.appendChild(tdCon);
 
             const tdUrl = el('td', '', null, 'Shop Demo Link');
+            const defaultCredHint = d.product_code === 'PHM' ? 'admin / pharmigo123' : d.product_code === 'SCH' ? 'admin / madrasa@123' : 'admin / admin123';
+            const credUser = d.admin_user || 'admin';
+            const credNote = `Portal Link: ${d.demo_url}\nUsername: ${credUser}\nDefault Password: ${defaultCredHint.split(' / ')[1]} (or your chosen password — change anytime in Settings)`;
             const urlA = document.createElement('a');
             urlA.href = d.demo_url; urlA.target = '_blank'; urlA.rel = 'noopener noreferrer';
             urlA.className = 'mono'; urlA.style.color = '#38bdf8'; urlA.style.textDecoration = 'underline';
             urlA.textContent = d.demo_domain || d.demo_url;
             tdUrl.appendChild(urlA);
-            const bCp = el('button', 'btn btn-sm', 'Copy Link');
+            const bCp = el('button', 'btn btn-sm', 'Copy Link + Login');
             bCp.type = 'button'; bCp.style.marginLeft = '6px';
-            bCp.addEventListener('click', (ev) => copyWithFeedback(ev.currentTarget, d.demo_url || '', 'Copy Link'));
+            bCp.addEventListener('click', (ev) => copyWithFeedback(ev.currentTarget, credNote, 'Copy Link + Login'));
             tdUrl.appendChild(bCp);
             tr.appendChild(tdUrl);
 
@@ -2814,7 +2817,10 @@
                     waMsg:
                       `Assalam-o-Alaikum ${d.owner_name || ''},\n` +
                       `Your custom shop portal for *${d.shop_name}* (${d.product_code}) is now ACTIVE!\n\n` +
-                      `Shop Portal Link:\n${d.demo_url}\n\nCloud Key: ${res.licenseKey}\nWhatsApp Support: +1 470 685 7449`,
+                      `Shop Portal Link:\n${d.demo_url}\n\n` +
+                      `Login Username: ${d.admin_user || 'admin'}\n` +
+                      `Password: ${d.product_code === 'PHM' ? 'pharmigo123' : d.product_code === 'SCH' ? 'madrasa@123' : 'admin123'} (or your signup password — you can change it later in Settings)\n\n` +
+                      `Cloud Key: ${res.licenseKey}\nWhatsApp Support: +1 470 685 7449`,
                   });
                 }
               } catch (err) {
@@ -2830,8 +2836,9 @@
             const bWaD = el('button', 'btn btn-sm btn-cyan', 'WA');
             bWaD.type = 'button'; bWaD.style.marginLeft = '4px';
             bWaD.addEventListener('click', () => {
+              const defPass = d.product_code === 'PHM' ? 'pharmigo123' : d.product_code === 'SCH' ? 'madrasa@123' : 'admin123';
               const msg = encodeURIComponent(
-                `Assalam-o-Alaikum ${d.owner_name || ''}! Here is your custom ${d.product_code} portal link for ${d.shop_name}:\n${d.demo_url}\n\nNeed any help setting up? Reply here!`
+                `Assalam-o-Alaikum ${d.owner_name || ''}! Here is your custom ${d.product_code} portal link for ${d.shop_name}:\n${d.demo_url}\n\nLogin Username: ${d.admin_user || 'admin'}\nPassword: ${defPass} (or the password you set on signup — you can change it anytime in Settings)\n\nNeed any help setting up? Reply here!`
               );
               const digits = String(d.phone || '').replace(/[^0-9]/g, '');
               window.open(digits ? `https://wa.me/${digits}?text=${msg}` : `https://wa.me/14706857449?text=${msg}`, '_blank', 'noopener');
