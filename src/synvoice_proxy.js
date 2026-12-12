@@ -68,7 +68,7 @@ export function mountSynvoiceProxyRoutes(app, deps) {
       return false;
     }
     if (status === 401 || status === 402 || status === 403 || status === 429) {
-      if (status === 403 && /(model_access_restricted|not included in your current plan)/i.test(low)) {
+      if (status === 403 && /model_access_restricted/i.test(low) && !/api_access_disabled/i.test(low)) {
         return false;
       }
       return true;
