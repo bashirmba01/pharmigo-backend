@@ -342,7 +342,7 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
       const planInterest = String(body.planInterest || '1-Month Free Trial').trim().slice(0, 60);
       const notes = String(body.notes || '').trim().slice(0, 400);
       const customUser = String(body.adminUsername || '').trim().toLowerCase().slice(0, 40) || 'admin';
-      const defaultPwMap = { PHM: 'pharmigo123', SCH: 'madrasa@123', RES: 'admin123', SHP: 'admin123' };
+      const defaultPwMap = { PHM: 'admin123', SCH: 'madrasa@123', RES: 'admin123', SHP: 'admin123' };
       const effectivePass = String(body.adminPassword || '').trim().slice(0, 64) || defaultPwMap[productCode] || 'admin123';
 
       if (!ownerName || ownerName.length < 2) {
