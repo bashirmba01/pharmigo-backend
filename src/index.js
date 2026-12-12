@@ -746,10 +746,17 @@ async function handleSaasStatusOrHeartbeat(req, res) {
     }
 
     const row = result.rows[0];
+    const demoReqQ = await query(
+      `SELECT shop_name, city, admin_user, created_at FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
+      [domain.toLowerCase()]
+    ).catch(() => ({ rows: [] }));
+    const demoReq = demoReqQ.rows[0] || null;
+    const resolvedClientName = demoReq?.shop_name || row.client_name;
+
     if (shouldLogHeartbeat) {
       await query(
         `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, country, details) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
-        [row.product_code || productCode, eventName, domain, ipAddr, country, JSON.stringify({ status: row.status, clientName: row.client_name })]
+        [row.product_code || productCode, eventName, domain, ipAddr, country, JSON.stringify({ status: row.status, clientName: resolvedClientName })]
       ).catch(() => {});
     }
 
@@ -763,7 +770,8 @@ async function handleSaasStatusOrHeartbeat(req, res) {
         ok: true,
         domain: row.domain,
         domainHash: computeDomainHash8(row.domain),
-        clientName: row.client_name,
+        clientName: resolvedClientName,
+        city: demoReq?.city || '',
         productCode: row.product_code,
         planTier: row.plan_tier,
         maxBranches: row.max_branches,
@@ -780,7 +788,8 @@ async function handleSaasStatusOrHeartbeat(req, res) {
         ok: true,
         domain: row.domain,
         domainHash: computeDomainHash8(row.domain),
-        clientName: row.client_name,
+        clientName: resolvedClientName,
+        city: demoReq?.city || '',
         productCode: row.product_code,
         planTier: row.plan_tier,
         maxBranches: row.max_branches,
@@ -818,7 +827,8 @@ async function handleSaasStatusOrHeartbeat(req, res) {
           ok: true,
           domain: row.domain,
           domainHash: computeDomainHash8(row.domain),
-          clientName: row.client_name,
+          clientName: resolvedClientName || ipRow.client_name,
+          city: demoReq?.city || ipRow.city || '',
           productCode: row.product_code,
           planTier: row.plan_tier,
           maxBranches: row.max_branches,
@@ -837,7 +847,8 @@ async function handleSaasStatusOrHeartbeat(req, res) {
         ok: true,
         domain: row.domain,
         domainHash: computeDomainHash8(row.domain),
-        clientName: ipRow.client_name || row.client_name,
+        clientName: resolvedClientName || ipRow.client_name,
+        city: demoReq?.city || ipRow.city || '',
         productCode: row.product_code || canonProd,
         planTier: 'ip_trial_30d',
         maxBranches: row.max_branches,
@@ -859,7 +870,8 @@ async function handleSaasStatusOrHeartbeat(req, res) {
         ok: true,
         domain: row.domain,
         domainHash: computeDomainHash8(row.domain),
-        clientName: row.client_name,
+        clientName: resolvedClientName,
+        city: demoReq?.city || '',
         productCode: row.product_code,
         planTier: row.plan_tier,
         maxBranches: row.max_branches,
@@ -878,7 +890,8 @@ async function handleSaasStatusOrHeartbeat(req, res) {
       ok: true,
       domain: row.domain,
       domainHash: computeDomainHash8(row.domain),
-      clientName: row.client_name,
+      clientName: resolvedClientName,
+      city: demoReq?.city || '',
       productCode: row.product_code,
       planTier: row.plan_tier,
       maxBranches: row.max_branches,
@@ -1094,11 +1107,27 @@ app.get('/api/saas/tenant-profile', async (req, res) => {
   }
 });
 
+function signRecoveryToken(domain) {
+  return jwt.sign({ purpose: 'saas_recovery', domain: normalizeTenant(domain) }, JWT_SECRET, { expiresIn: '10m' });
+}
+
+function verifyRecoveryToken(domain, token) {
+  if (!token) return false;
+  try {
+    const decoded = jwt.verify(String(token), JWT_SECRET);
+    return decoded?.purpose === 'saas_recovery' && normalizeTenant(decoded.domain) === normalizeTenant(domain);
+  } catch {
+    return false;
+  }
+}
+
+const GENERIC_RECOVERY_FAIL_MSG = 'Verification failed. Please check your Cloud License Key or Recovery Key, or request an Email OTP.';
+
 app.post('/api/saas/verify-recovery', async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
-    const rawKey = String(req.body?.licenseKey || req.body?.key || '').trim().toUpperCase();
-    const rawContact = String(req.body?.phoneOrEmail || req.body?.phone || req.body?.email || req.body?.contact || '').trim();
+    const rawKey = String(req.body?.recoveryKey || req.body?.licenseKey || req.body?.key || '').trim();
+    const upperKey = rawKey.toUpperCase();
     const expectedProduct = String(req.body?.productCode || req.query?.product || '').toUpperCase();
     const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
     const country = String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || 'PK').trim().toUpperCase().slice(0, 8);
@@ -1106,51 +1135,37 @@ app.post('/api/saas/verify-recovery', async (req, res) => {
     const existing = await query(`SELECT * FROM saas_domains WHERE domain = $1 LIMIT 1`, [domain]).catch(() => ({ rows: [] }));
     const row = existing.rows[0] || null;
     if (row && row.status === 'revoked') {
-      return res.status(403).json({ ok: false, verified: false, message: 'This portal domain is revoked. Contact support@mbasofthub.com.' });
+      return res.status(403).json({ ok: false, verified: false, message: GENERIC_RECOVERY_FAIL_MSG });
     }
 
-    if (!rawKey && !rawContact) {
-      return res.status(400).json({ ok: false, verified: false, message: 'Cloud License Key or Registered Phone/Email is required for verification.' });
+    if (!upperKey) {
+      return res.status(400).json({ ok: false, verified: false, message: GENERIC_RECOVERY_FAIL_MSG });
     }
 
     let verified = false;
     let method = 'cloud_key';
-    if (rawKey) {
-      if (row && row.license_key && String(row.license_key).trim().toUpperCase() === rawKey && !evaluateSaasRow(row).isLocked) {
-        verified = true;
-      } else {
-        const check = verifySaasLicenseKeyServer(rawKey, domain, expectedProduct);
-        if (check.valid) verified = true;
-      }
+    if (row && row.license_key && String(row.license_key).trim().toUpperCase() === upperKey && !evaluateSaasRow(row).isLocked) {
+      verified = true;
+    } else {
+      const check = verifySaasLicenseKeyServer(upperKey, domain, expectedProduct);
+      if (check.valid) verified = true;
     }
 
-    if (!verified && rawContact) {
-      const contactLower = rawContact.toLowerCase();
-      const normDigits = (v) => {
-        const d = String(v || '').replace(/\D/g, '');
-        return d.length > 10 ? d.slice(-10) : d;
-      };
-      const contactDigits = normDigits(rawContact);
+    if (!verified) {
       const reqRes = await query(
-        `SELECT phone, email FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 5`,
+        `SELECT recovery_key_hash FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 AND recovery_key_hash <> '' ORDER BY created_at DESC LIMIT 5`,
         [domain.toLowerCase()]
       ).catch(() => ({ rows: [] }));
-      for (const r of reqRes.rows) {
-        if (r.email && String(r.email).trim().toLowerCase() === contactLower) {
-          verified = true;
-          method = 'registered_email';
-          break;
-        }
-        if (contactDigits.length >= 7 && normDigits(r.phone) === contactDigits) {
-          verified = true;
-          method = 'registered_phone';
-          break;
-        }
+      const upperHash = crypto.createHash('sha256').update(`${domain}:${upperKey}`).digest('hex');
+      const rawHash = crypto.createHash('sha256').update(`${domain}:${rawKey}`).digest('hex');
+      if (reqRes.rows.some((r) => r.recovery_key_hash === upperHash || r.recovery_key_hash === rawHash)) {
+        verified = true;
+        method = 'recovery_key';
       }
     }
 
     if (!verified) {
-      return res.status(403).json({ ok: false, verified: false, message: 'No matching Cloud License Key or registered phone/email found for this shop portal.' });
+      return res.status(403).json({ ok: false, verified: false, message: GENERIC_RECOVERY_FAIL_MSG });
     }
 
     await query(
@@ -1158,7 +1173,7 @@ app.post('/api/saas/verify-recovery', async (req, res) => {
       [row?.product_code || expectedProduct || 'PHM', domain, ipAddr, country, JSON.stringify({ method })]
     ).catch(() => {});
 
-    return res.json({ ok: true, verified: true, domain, method });
+    return res.json({ ok: true, verified: true, domain, method, recoveryToken: signRecoveryToken(domain) });
   } catch (err) {
     return res.status(500).json({ ok: false, verified: false, error: err.message });
   }
@@ -1172,7 +1187,11 @@ app.post('/api/saas/request-recovery-otp', async (req, res) => {
     const domain = normalizeTenant(req.body?.domain || '');
     const email = String(req.body?.email || '').trim().toLowerCase();
     if (!domain || !email || !email.includes('@')) {
-      return res.status(400).json({ ok: false, message: 'Valid registered email address is required.' });
+      return res.status(400).json({ ok: false, message: GENERIC_RECOVERY_FAIL_MSG });
+    }
+    const resendKey = process.env.RESEND_API_KEY || '';
+    if (!resendKey) {
+      return res.status(400).json({ ok: false, message: 'Email OTP delivery is unavailable. Please verify using your secret Recovery Key or Cloud License Key.' });
     }
     const reqRes = await query(
       `SELECT email FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 5`,
@@ -1180,11 +1199,8 @@ app.post('/api/saas/request-recovery-otp', async (req, res) => {
     ).catch(() => ({ rows: [] }));
     const matchedEmail = reqRes.rows.some((r) => r.email && String(r.email).trim().toLowerCase() === email);
     if (!matchedEmail) {
-      return res.status(403).json({ ok: false, message: 'Registered email not found for this tenant. Use your Portal Cloud License Key (MBA-SAAS-...).' });
-    }
-    const resendKey = process.env.RESEND_API_KEY || '';
-    if (!resendKey) {
-      return res.status(400).json({ ok: false, message: 'Email OTP delivery is not configured on this server. Please verify using your Portal Cloud License Key (MBA-SAAS-...).' });
+      // Return identical neutral message to prevent email enumeration
+      return res.json({ ok: true, message: 'If this email is registered to this portal, a 6-digit OTP has been sent.' });
     }
     const otp = String(crypto.randomInt(100000, 999999));
     recoveryOtpMap.set(`${domain}:${email}`, { otp, expiresAt: Date.now() + 10 * 60 * 1000 });
@@ -1199,9 +1215,9 @@ app.post('/api/saas/request-recovery-otp', async (req, res) => {
       }),
     });
     if (!mailRes.ok) {
-      return res.status(502).json({ ok: false, message: 'Unable to send OTP email right now. Use your Cloud License Key (MBA-SAAS-...).' });
+      return res.status(502).json({ ok: false, message: 'Unable to send OTP email right now. Use your Recovery Key or Cloud License Key.' });
     }
-    return res.json({ ok: true, message: `6-digit verification OTP sent to ${email}.` });
+    return res.json({ ok: true, message: 'If this email is registered to this portal, a 6-digit OTP has been sent.' });
   } catch (err) {
     return res.status(500).json({ ok: false, message: err.message });
   }
@@ -1217,7 +1233,7 @@ app.post('/api/saas/verify-recovery-otp', async (req, res) => {
       return res.status(403).json({ ok: false, verified: false, message: 'Invalid or expired OTP code.' });
     }
     recoveryOtpMap.delete(`${domain}:${email}`);
-    return res.json({ ok: true, verified: true, domain, message: 'Email OTP verified! Set your new Admin password below.' });
+    return res.json({ ok: true, verified: true, domain, recoveryToken: signRecoveryToken(domain), message: 'Verification succeeded. Set your new Admin password below.' });
   } catch (err) {
     return res.status(500).json({ ok: false, verified: false, message: err.message });
   }
@@ -1227,22 +1243,33 @@ app.post('/api/saas/verify-tenant-login', async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || '');
     const username = String(req.body?.username || '').trim().toLowerCase();
-    const password = String(req.body?.password || '').trim();
+    const rawPassword = String(req.body?.password || '');
+    const password = rawPassword.trim();
     if (!domain || !username || !password) {
       return res.status(400).json({ ok: false, authenticated: false });
     }
     const r = await query(
-      `SELECT admin_user, admin_pass_hash, owner_name, phone, email FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
+      `SELECT admin_user, admin_pass_hash, owner_name, shop_name, phone, email, city FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
       [domain.toLowerCase()]
     ).catch(() => ({ rows: [] }));
     const row = r.rows[0];
     if (!row || !row.admin_pass_hash) {
       return res.json({ ok: true, authenticated: false });
     }
-    const passHash = crypto.createHash('sha256').update(`${domain}:${password}`).digest('hex');
-    const userOk = !row.admin_user || String(row.admin_user).toLowerCase() === username;
-    if (userOk && passHash === row.admin_pass_hash) {
-      return res.json({ ok: true, authenticated: true, adminUser: row.admin_user || 'admin', ownerName: row.owner_name || 'Administrator', phone: row.phone || '' });
+    const trimHash = crypto.createHash('sha256').update(`${domain}:${password}`).digest('hex');
+    const rawHash = crypto.createHash('sha256').update(`${domain}:${rawPassword}`).digest('hex');
+    const userOk = !row.admin_user || String(row.admin_user).trim().toLowerCase() === username;
+    if (userOk && (trimHash === row.admin_pass_hash || rawHash === row.admin_pass_hash)) {
+      return res.json({
+        ok: true,
+        authenticated: true,
+        adminUser: row.admin_user || 'admin',
+        ownerName: row.owner_name || 'Administrator',
+        shopName: row.shop_name || '',
+        phone: row.phone || '',
+        email: row.email || '',
+        city: row.city || '',
+      });
     }
     return res.json({ ok: true, authenticated: false });
   } catch (err) {
@@ -1255,6 +1282,7 @@ app.post('/api/saas/update-tenant-password', async (req, res) => {
     const domain = normalizeTenant(req.body?.domain || '');
     const username = String(req.body?.username || 'admin').trim().toLowerCase().slice(0, 40) || 'admin';
     const currentPassword = String(req.body?.currentPassword || '').trim();
+    const recoveryToken = String(req.body?.recoveryToken || '').trim();
     const newPassword = String(req.body?.newPassword || '').trim().slice(0, 64);
     if (!domain || !newPassword || newPassword.length < 4) {
       return res.status(400).json({ ok: false, error: 'Domain and valid new password (min 4 chars) are required.' });
@@ -1267,7 +1295,11 @@ app.post('/api/saas/update-tenant-password', async (req, res) => {
     if (!row) {
       return res.json({ ok: true, updated: false, message: 'Local password updated.' });
     }
-    if (row.admin_pass_hash && currentPassword) {
+    const tokenOk = verifyRecoveryToken(domain, recoveryToken);
+    if (row.admin_pass_hash && !tokenOk) {
+      if (!currentPassword) {
+        return res.status(403).json({ ok: false, error: 'Verification required before resetting password.' });
+      }
       const curHash = crypto.createHash('sha256').update(`${domain}:${currentPassword}`).digest('hex');
       if (curHash !== row.admin_pass_hash) {
         return res.status(403).json({ ok: false, error: 'Current password does not match.' });
