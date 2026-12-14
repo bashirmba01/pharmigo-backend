@@ -318,12 +318,12 @@ function evaluateIpTrialRow(ipRow) {
       isTrial: true,
     };
   }
-  const now = new Date();
+  const now = new Date(Date.now() + 5 * 3600 * 1000);
   now.setUTCHours(0, 0, 0, 0);
   const exp = new Date(ipRow.expires_at);
   const expDay = new Date(exp);
   expDay.setUTCHours(0, 0, 0, 0);
-  const daysRemaining = Math.ceil((expDay.getTime() - now.getTime()) / (1000 * 86400));
+  const daysRemaining = Math.max(0, Math.round((expDay.getTime() - now.getTime()) / (1000 * 86400)));
   const expStr = exp.toISOString().split('T')[0];
   if (daysRemaining > 7) {
     return { isLocked: false, status: 'trial', effectiveStatus: 'active', daysRemaining, graceDaysRemaining: 0, expiresAt: expStr, isTrial: true };
@@ -809,18 +809,52 @@ async function handleSaasStatusOrHeartbeat(req, res) {
     if (ipTrialQ.rows.length > 0) {
       const ipRow = ipTrialQ.rows[0];
       const ipEval = evaluateIpTrialRow(ipRow);
-      // Update live telemetry & auto-mark expired if needed
+      const sharedRootHosts = new Set([
+        'pharmigo.mbasofthub.com', 'pharma.mbasofthub.com',
+        'restaurant.mbasofthub.com', 'shopigo.mbasofthub.com',
+        'instisedu.mbasofthub.com', 'school.mbasofthub.com',
+      ]);
+      const claimedDom = String(ipRow.domain || '').toLowerCase();
+      const reqDom = String(domain || '').toLowerCase();
+      const sameClaimedDomain = !claimedDom || claimedDom === reqDom || sharedRootHosts.has(reqDom);
+      // Update live telemetry & auto-mark expired if needed (preserve original claimed shop domain!)
       const nextStatus = ipRow.status === 'trial' && ipEval.status === 'expired' ? 'expired' : ipRow.status;
       await query(
         `UPDATE saas_ip_trials
          SET last_seen_at = now(),
              ping_count = COALESCE(ping_count, 0) + 1,
-             domain = COALESCE(NULLIF($3, ''), domain),
-             status = $4,
-             user_agent = COALESCE(NULLIF($5, ''), user_agent)
+             status = $3,
+             user_agent = COALESCE(NULLIF($4, ''), user_agent)
          WHERE id = $1 AND product_code = $2`,
-        [ipRow.id, canonProd, domain, nextStatus, userAgent]
+        [ipRow.id, canonProd, nextStatus, userAgent]
       ).catch(() => {});
+
+      if (!sameClaimedDomain && row.status !== 'trial') {
+        return res.json({
+          ok: true,
+          domain: row.domain,
+          domainHash: computeDomainHash8(row.domain),
+          clientName: resolvedClientName,
+          city: demoReq?.city || '',
+          productCode: row.product_code || canonProd,
+          planTier: row.plan_tier,
+          maxBranches: row.max_branches,
+          maxCounters: row.max_counters,
+          licenseKey: row.license_key,
+          ipAddress: ipAddr,
+          ipTrialUsed: true,
+          trialClaimedOnDomain: ipRow.domain,
+          trialDaysAvailable: 0,
+          serverUtc: new Date().toISOString(),
+          isLocked: true,
+          status: 'unactivated',
+          effectiveStatus: 'suspended',
+          daysRemaining: 0,
+          graceDaysRemaining: 0,
+          expiresAt: 'Unactivated',
+          isTrial: false,
+        });
+      }
 
       if (ipRow.status === 'converted') {
         return res.json({
@@ -953,6 +987,19 @@ app.post('/api/saas/start-trial', async (req, res) => {
       if (ipRow.status === 'revoked') {
         return res.status(403).json({ ok: false, message: 'Trial access from this IP address has been suspended.' });
       }
+      const sharedRootHosts = new Set([
+        'pharmigo.mbasofthub.com', 'pharma.mbasofthub.com',
+        'restaurant.mbasofthub.com', 'shopigo.mbasofthub.com',
+        'instisedu.mbasofthub.com', 'school.mbasofthub.com',
+      ]);
+      const claimedDom = String(ipRow.domain || '').toLowerCase();
+      const reqDom = String(domain || '').toLowerCase();
+      if (claimedDom && claimedDom !== reqDom && !sharedRootHosts.has(reqDom)) {
+        return res.status(403).json({
+          ok: false,
+          message: `Free 1-Month (30-Day) Trial already claimed on "${ipRow.client_name || ipRow.domain}" from this IP (${ipAddr}). Use your original trial portal or upgrade for $5/month or $120 Lifetime.`,
+        });
+      }
       const evalIp = evaluateIpTrialRow(ipRow);
       if (evalIp.isLocked) {
         await query(`UPDATE saas_ip_trials SET status = 'expired', last_seen_at = now() WHERE id = $1`, [ipRow.id]).catch(() => {});
@@ -974,7 +1021,7 @@ app.post('/api/saas/start-trial', async (req, res) => {
       });
     }
 
-    const expDate = new Date(Date.now() + 30 * 86400 * 1000);
+    const expDate = new Date(Date.now() + 5 * 3600 * 1000 + 30 * 86400 * 1000);
     const insIp = await query(
       `INSERT INTO saas_ip_trials (ip_address, product_code, domain, client_name, country, region, city, status, trial_started_at, expires_at, last_seen_at, ping_count, user_agent)
        VALUES ($1, $2, $3, $4, $5, $6, $7, 'trial', now(), $8, now(), 1, $9)

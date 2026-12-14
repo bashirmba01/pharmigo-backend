@@ -393,16 +393,18 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
       let trialAlreadyUsed = false;
       let daysRemaining = 0;
       let expiresAt = null;
+      let existingTrialDomain = '';
+      let existingTrialUrl = '';
       let message = '';
 
-      // Enforce strict 1-Trial-per-IP-per-ERP
+      // Enforce strict 1-Trial-per-IP-per-ERP (locked to the first shop domain claimed from this IP)
       const ipRes = await query(
         `SELECT * FROM saas_ip_trials WHERE ip_address = $1 AND product_code = $2 LIMIT 1`,
         [ipAddr, productCode]
       );
 
       if (ipRes.rows.length === 0) {
-        const expDate = new Date(Date.now() + 30 * 86400 * 1000);
+        const expDate = new Date(Date.now() + 5 * 3600 * 1000 + 30 * 86400 * 1000);
         await query(
           `INSERT INTO saas_ip_trials (ip_address, product_code, domain, client_name, country, region, city, status, trial_started_at, expires_at, last_seen_at, ping_count, user_agent, notes)
            VALUES ($1, $2, $3, $4, $5, $6, $7, 'trial', now(), $8, now(), 1, $9, $10)
@@ -434,9 +436,12 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
         trialAlreadyUsed = true;
         daysRemaining = Math.max(0, Number(ipEval.daysRemaining || 0));
         expiresAt = ipEval.expiresAt || null;
+        existingTrialDomain = String(ipRow.domain || '').trim();
+        existingTrialUrl = existingTrialDomain ? `https://${portalHost}/?tenant=${encodeURIComponent(existingTrialDomain)}` : '';
+        const isSameClaimedShop = !existingTrialDomain || existingTrialDomain.toLowerCase() === demoDomain.toLowerCase();
 
-        if (!ipEval.isLocked && ipRow.status === 'trial') {
-          // IP still inside its single 30-day window
+        if (!ipEval.isLocked && ipRow.status === 'trial' && isSameClaimedShop) {
+          // Returning to the SAME shop claimed under this IP's single trial window (preserve original expiry!)
           await query(
             `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, expires_at, notes, last_ip, last_country, last_seen_at, updated_at)
              VALUES ($1, $2, $3, 'trial', 'demo_trial_30d', $4, $5, $6, $7, now(), now())
@@ -444,7 +449,15 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
             [demoDomain, shopName, productCode, new Date(ipRow.expires_at).toISOString(), `Owner: ${ownerName} · WA: ${phone}`, ipAddr, country]
           ).catch(() => {});
           trialGranted = true;
-          message = `Your custom shop link for "${shopName}" is ready using your active IP trial (${daysRemaining} days remaining).`;
+          message = `Your portal for "${shopName}" is active under your IP trial (${daysRemaining} days remaining, exp ${expiresAt}).`;
+        } else if (!ipEval.isLocked && ipRow.status === 'trial') {
+          await query(
+            `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, notes, last_ip, last_country, last_seen_at, updated_at)
+             VALUES ($1, $2, $3, 'unactivated', 'demo_pending', $4, $5, $6, now(), now())
+             ON CONFLICT (domain) DO UPDATE SET client_name = CASE WHEN saas_domains.status = 'active' THEN saas_domains.client_name ELSE COALESCE(NULLIF($2, ''), saas_domains.client_name) END, last_ip = $5, updated_at = now()`,
+            [demoDomain, shopName, productCode, `2nd Shop Blocked (1-Trial/IP on ${existingTrialDomain}) · Owner: ${ownerName} · WA: ${phone}`, ipAddr, country]
+          ).catch(() => {});
+          message = `1 free trial per IP is already active on "${ipRow.client_name || existingTrialDomain}" (${daysRemaining}d left, exp ${expiresAt}). Request $5/mo or $120 Lifetime to activate "${shopName}".`;
         } else {
           await query(
             `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, notes, last_ip, last_country, last_seen_at, updated_at)
@@ -492,7 +505,9 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
         demoUrl,
         trialGranted,
         trialAlreadyUsed,
-        trialStartDate: new Date().toISOString().slice(0, 10),
+        existingTrialDomain: existingTrialDomain || undefined,
+        existingTrialUrl: existingTrialUrl || undefined,
+        trialStartDate: new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10),
         daysRemaining,
         expiresAt,
         adminUsername: customUser,
