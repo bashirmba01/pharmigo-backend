@@ -1292,10 +1292,13 @@ app.post('/api/saas/update-tenant-password', async (req, res) => {
       [domain.toLowerCase()]
     ).catch(() => ({ rows: [] }));
     const row = r.rows[0];
+    const tokenOk = verifyRecoveryToken(domain, recoveryToken);
     if (!row) {
+      if (!tokenOk && !currentPassword) {
+        return res.status(403).json({ ok: false, error: 'Verification required before resetting password.' });
+      }
       return res.json({ ok: true, updated: false, message: 'Local password updated.' });
     }
-    const tokenOk = verifyRecoveryToken(domain, recoveryToken);
     if (row.admin_pass_hash && !tokenOk) {
       if (!currentPassword) {
         return res.status(403).json({ ok: false, error: 'Verification required before resetting password.' });
