@@ -742,7 +742,17 @@ async function callCloudLLM({ provider, apiKey, model, systemPrompt, history, us
   throw new Error(lastProvErr);
 }
 
-export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
+export function mountSaasAiRoutes(app, { query, normalizeTenant, requireTenant, createRateLimiter }) {
+  const aiLimiter = typeof createRateLimiter === 'function'
+    ? createRateLimiter({ windowMs: 60 * 1000, max: 30 })
+    : { middleware: (req, res, next) => next() };
+  const aiAuth = typeof requireTenant === 'function'
+    ? requireTenant((req) => req.body?.tenant || req.query?.tenant || req.query?.domain || req.headers['x-tenant-id'] || `${normProductSafe(req)}.mbasofthub.com`)
+    : (req, res, next) => next();
+  function normProductSafe(req) {
+    const p = String(req.body?.product || req.query?.product || 'school').trim().toLowerCase();
+    return ['school', 'pharmigo', 'restaurant', 'shopigo'].includes(p) ? p : 'school';
+  }
   let tableReady = false;
 
   async function ensureTable() {
@@ -773,6 +783,7 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
 
   function resolveTen(req, prod) {
     const raw =
+      req.tenantDomain ||
       req.body?.tenant ||
       req.query?.tenant ||
       req.query?.domain ||
@@ -878,7 +889,7 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
   }
 
   // 1. GET /api/ai/settings
-  app.get('/api/ai/settings', async (req, res) => {
+  app.get('/api/ai/settings', aiAuth, aiLimiter.middleware, async (req, res) => {
     try {
       const product = normProduct(req.query?.product);
       const tenantId = resolveTen(req, product);
@@ -890,7 +901,7 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
   });
 
   // 2. POST /api/ai/settings
-  app.post('/api/ai/settings', async (req, res) => {
+  app.post('/api/ai/settings', aiAuth, aiLimiter.middleware, async (req, res) => {
     try {
       const body = req.body || {};
       const product = normProduct(body.product || req.query?.product);
@@ -951,7 +962,7 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
   });
 
   // 3. POST /api/ai/test-key
-  app.post('/api/ai/test-key', async (req, res) => {
+  app.post('/api/ai/test-key', aiAuth, aiLimiter.middleware, async (req, res) => {
     try {
       const body = req.body || {};
       const product = normProduct(body.product || req.query?.product);
@@ -978,7 +989,7 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
   });
 
   // 4. GET /api/ai/news
-  app.get('/api/ai/news', async (req, res) => {
+  app.get('/api/ai/news', aiAuth, aiLimiter.middleware, async (req, res) => {
     try {
       const product = normProduct(req.query?.product);
       const tenantId = resolveTen(req, product);
@@ -995,7 +1006,7 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant }) {
   });
 
   // 5. POST /api/ai/copilot — Full Cloud AI Brain for School, Pharmigo, Restaurant & Shopigo
-  app.post('/api/ai/copilot', async (req, res) => {
+  app.post('/api/ai/copilot', aiAuth, aiLimiter.middleware, async (req, res) => {
     try {
       const body = req.body || {};
       const prompt = String(body.prompt || '').trim();
@@ -1291,7 +1302,7 @@ INSTRUCTIONS & CAPABILITIES:
   });
 
   // 6. POST /api/ai/tts — Expressive Male/Female Neural Speech (Gemini 3.8 Expressive TTS -> Edge Neural -> OpenAI)
-  app.post('/api/ai/tts', async (req, res) => {
+  app.post('/api/ai/tts', aiAuth, aiLimiter.middleware, async (req, res) => {
     try {
       const body = req.body || {};
       const text = String(body.text || '').trim();
