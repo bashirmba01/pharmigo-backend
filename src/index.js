@@ -303,9 +303,34 @@ async function resolveGeoForIp(ipAddr, req) {
   return { country, region, city };
 }
 
+function hashTenantSecret(domain, secret) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(`${String(domain || '').toLowerCase()}:${secret}`, salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function verifyTenantSecret(domain, candidate, storedHash) {
+  if (!storedHash || !candidate) return { ok: false, legacy: false };
+  const s = String(storedHash);
+  if (s.startsWith('scrypt$')) {
+    const parts = s.split('$');
+    if (parts.length !== 3) return { ok: false, legacy: false };
+    const [, salt, hex] = parts;
+    const derived = crypto.scryptSync(`${String(domain || '').toLowerCase()}:${candidate}`, salt, 64);
+    const expected = Buffer.from(hex, 'hex');
+    if (derived.length !== expected.length) return { ok: false, legacy: false };
+    return { ok: crypto.timingSafeEqual(derived, expected), legacy: false };
+  }
+  const domLow = String(domain || '').toLowerCase();
+  const shaRaw = crypto.createHash('sha256').update(`${domain}:${candidate}`).digest('hex');
+  const shaLow = crypto.createHash('sha256').update(`${domLow}:${candidate}`).digest('hex');
+  const ok = shaRaw === s || shaLow === s;
+  return { ok, legacy: ok };
+}
+
 function evaluateIpTrialRow(ipRow) {
-  if (!ipRow) {
-    return { isLocked: true, status: 'unactivated', effectiveStatus: 'suspended', daysRemaining: 0, graceDaysRemaining: 0, isTrial: true };
+  if (!ipRow || !ipRow.expires_at) {
+    return { isLocked: true, status: 'unactivated', effectiveStatus: 'suspended', daysRemaining: 0, graceDaysRemaining: 0, expiresAt: 'Unactivated', isTrial: true };
   }
   if (ipRow.status === 'revoked') {
     return {
@@ -318,20 +343,17 @@ function evaluateIpTrialRow(ipRow) {
       isTrial: true,
     };
   }
-  const now = new Date(Date.now() + 5 * 3600 * 1000);
-  now.setUTCHours(0, 0, 0, 0);
   const exp = new Date(ipRow.expires_at);
-  const expDay = new Date(exp);
-  expDay.setUTCHours(0, 0, 0, 0);
-  const daysRemaining = Math.max(0, Math.round((expDay.getTime() - now.getTime()) / (1000 * 86400)));
+  const diffMs = exp.getTime() - Date.now();
   const expStr = exp.toISOString().split('T')[0];
+  if (diffMs <= 0) {
+    return { isLocked: true, status: 'expired', effectiveStatus: 'suspended', daysRemaining: 0, graceDaysRemaining: 0, expiresAt: expStr, isTrial: true };
+  }
+  const daysRemaining = Math.ceil(diffMs / (1000 * 86400));
   if (daysRemaining > 7) {
     return { isLocked: false, status: 'trial', effectiveStatus: 'active', daysRemaining, graceDaysRemaining: 0, expiresAt: expStr, isTrial: true };
   }
-  if (daysRemaining >= 0) {
-    return { isLocked: false, status: 'trial', effectiveStatus: 'expiring_soon', daysRemaining, graceDaysRemaining: 0, expiresAt: expStr, isTrial: true };
-  }
-  return { isLocked: true, status: 'expired', effectiveStatus: 'suspended', daysRemaining, graceDaysRemaining: 0, expiresAt: expStr, isTrial: true };
+  return { isLocked: false, status: 'trial', effectiveStatus: 'expiring_soon', daysRemaining, graceDaysRemaining: 0, expiresAt: expStr, isTrial: true };
 }
 
 function evaluateSaasRow(row) {
@@ -975,6 +997,17 @@ app.post('/api/saas/start-trial', async (req, res) => {
           return res.json({ ok: true, domain: row.domain, ...evalRes });
         }
       }
+      // Preserve existing domain-level trial/expired window even if requested from a different IP
+      if ((row.status === 'trial' || row.status === 'expired') && row.expires_at) {
+        const evalDom = evaluateIpTrialRow({ status: row.status, expires_at: row.expires_at });
+        if (evalDom.isLocked) {
+          return res.status(403).json({
+            ok: false,
+            message: `Free 1-Month (30-Day) Trial already expired for "${domain}" (${evalDom.expiresAt}). Upgrade for $5/month or $120 Lifetime.`,
+          });
+        }
+        return res.json({ ok: true, domain: row.domain, ipTrialUsed: true, trialScope: 'domain', ...evalDom });
+      }
     }
 
     // Strict per-IP check in `saas_ip_trials`
@@ -1021,7 +1054,7 @@ app.post('/api/saas/start-trial', async (req, res) => {
       });
     }
 
-    const expDate = new Date(Date.now() + 5 * 3600 * 1000 + 30 * 86400 * 1000);
+    const expDate = new Date(Date.now() + 30 * 86400 * 1000);
     const insIp = await query(
       `INSERT INTO saas_ip_trials (ip_address, product_code, domain, client_name, country, region, city, status, trial_started_at, expires_at, last_seen_at, ping_count, user_agent)
        VALUES ($1, $2, $3, $4, $5, $6, $7, 'trial', now(), $8, now(), 1, $9)
@@ -1030,13 +1063,20 @@ app.post('/api/saas/start-trial', async (req, res) => {
       [ipAddr, canonProd, domain, clientName, country, geo.region || '', geo.city || '', expDate.toISOString(), userAgent]
     );
 
-    // Ensure domain exists in saas_domains telemetry without locking shared host
+    const sharedRoots = new Set([
+      'pharmigo.mbasofthub.com', 'pharma.mbasofthub.com',
+      'restaurant.mbasofthub.com', 'shopigo.mbasofthub.com',
+      'instisedu.mbasofthub.com', 'school.mbasofthub.com',
+    ]);
+    const isSharedRoot = sharedRoots.has(String(domain || '').toLowerCase());
     await query(
-      `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, last_ip, last_country, ping_count, last_seen_at, updated_at)
-       VALUES ($1, $2, $3, 'unactivated', 'partner_enterprise', $4, $5, 1, now(), now())
+      `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, expires_at, last_ip, last_country, ping_count, last_seen_at, updated_at)
+       VALUES ($1, $2, $3, $4, 'demo_trial_30d', $5, $6, $7, 1, now(), now())
        ON CONFLICT (domain) DO UPDATE SET
-         last_ip = $4, last_country = $5, ping_count = COALESCE(saas_domains.ping_count, 0) + 1, updated_at = now(), last_seen_at = now()`,
-      [domain, clientName, productCode, ipAddr, country]
+         status = CASE WHEN saas_domains.status IN ('active','trial','expired') THEN saas_domains.status ELSE EXCLUDED.status END,
+         expires_at = CASE WHEN saas_domains.expires_at IS NOT NULL AND saas_domains.status IN ('active','trial','expired') THEN saas_domains.expires_at ELSE EXCLUDED.expires_at END,
+         last_ip = $6, last_country = $7, ping_count = COALESCE(saas_domains.ping_count, 0) + 1, updated_at = now(), last_seen_at = now()`,
+      [domain, clientName, productCode, isSharedRoot ? 'unactivated' : 'trial', isSharedRoot ? null : expDate.toISOString(), ipAddr, country]
     ).catch(() => {});
 
     await query(
@@ -1134,7 +1174,7 @@ app.get('/api/saas/tenant-profile', async (req, res) => {
     if (!domain) return res.status(400).json({ ok: false, error: 'domain is required' });
     const [domRes, reqRes] = await Promise.all([
       query(`SELECT domain, client_name, product_code, status, expires_at FROM saas_domains WHERE domain = $1 LIMIT 1`, [domain]).catch(() => ({ rows: [] })),
-      query(`SELECT shop_name, owner_name, city, product_code, trial_expires_at, status FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`, [domain.toLowerCase()]).catch(() => ({ rows: [] })),
+      query(`SELECT shop_name, owner_name, city, phone, email, product_code, trial_expires_at, status FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`, [domain.toLowerCase()]).catch(() => ({ rows: [] })),
     ]);
     const domRow = domRes.rows[0] || null;
     const reqRow = reqRes.rows[0] || null;
@@ -1145,6 +1185,8 @@ app.get('/api/saas/tenant-profile', async (req, res) => {
       shopName: reqRow?.shop_name || domRow?.client_name || '',
       ownerName: reqRow?.owner_name || '',
       city: reqRow?.city || '',
+      phone: reqRow?.phone || '',
+      email: reqRow?.email || '',
       productCode: reqRow?.product_code || domRow?.product_code || 'PHM',
       status: domRow?.status || reqRow?.status || 'trial',
       expiresAt: domRow?.expires_at || reqRow?.trial_expires_at || null,
@@ -1200,12 +1242,10 @@ app.post('/api/saas/verify-recovery', async (req, res) => {
 
     if (!verified) {
       const reqRes = await query(
-        `SELECT recovery_key_hash FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 AND recovery_key_hash <> '' ORDER BY created_at DESC LIMIT 5`,
+        `SELECT id, recovery_key_hash FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 AND recovery_key_hash <> '' ORDER BY created_at DESC LIMIT 5`,
         [domain.toLowerCase()]
       ).catch(() => ({ rows: [] }));
-      const upperHash = crypto.createHash('sha256').update(`${domain}:${upperKey}`).digest('hex');
-      const rawHash = crypto.createHash('sha256').update(`${domain}:${rawKey}`).digest('hex');
-      if (reqRes.rows.some((r) => r.recovery_key_hash === upperHash || r.recovery_key_hash === rawHash)) {
+      if (reqRes.rows.some((r) => verifyTenantSecret(domain, upperKey, r.recovery_key_hash).ok || verifyTenantSecret(domain, rawKey, r.recovery_key_hash).ok)) {
         verified = true;
         method = 'recovery_key';
       }
@@ -1250,7 +1290,7 @@ app.post('/api/saas/request-recovery-otp', async (req, res) => {
       return res.json({ ok: true, message: 'If this email is registered to this portal, a 6-digit OTP has been sent.' });
     }
     const otp = String(crypto.randomInt(100000, 999999));
-    recoveryOtpMap.set(`${domain}:${email}`, { otp, expiresAt: Date.now() + 10 * 60 * 1000 });
+    recoveryOtpMap.set(`${domain}:${email}`, { otp, expiresAt: Date.now() + 10 * 60 * 1000, attempts: 0 });
     const mailRes = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${resendKey}`, 'Content-Type': 'application/json' },
@@ -1275,11 +1315,22 @@ app.post('/api/saas/verify-recovery-otp', async (req, res) => {
     const domain = normalizeTenant(req.body?.domain || '');
     const email = String(req.body?.email || '').trim().toLowerCase();
     const otp = String(req.body?.otp || '').trim();
-    const rec = recoveryOtpMap.get(`${domain}:${email}`);
-    if (!rec || Date.now() > rec.expiresAt || rec.otp !== otp) {
+    const key = `${domain}:${email}`;
+    const rec = recoveryOtpMap.get(key);
+    if (!rec || Date.now() > rec.expiresAt) {
+      recoveryOtpMap.delete(key);
       return res.status(403).json({ ok: false, verified: false, message: 'Invalid or expired OTP code.' });
     }
-    recoveryOtpMap.delete(`${domain}:${email}`);
+    if ((rec.attempts || 0) >= 5) {
+      recoveryOtpMap.delete(key);
+      return res.status(429).json({ ok: false, verified: false, message: 'Too many invalid attempts. Please request a new OTP.' });
+    }
+    if (rec.otp !== otp) {
+      rec.attempts = (rec.attempts || 0) + 1;
+      recoveryOtpMap.set(key, rec);
+      return res.status(403).json({ ok: false, verified: false, message: `Invalid or expired OTP code (${Math.max(0, 5 - rec.attempts)} attempts left).` });
+    }
+    recoveryOtpMap.delete(key);
     return res.json({ ok: true, verified: true, domain, recoveryToken: signRecoveryToken(domain), message: 'Verification succeeded. Set your new Admin password below.' });
   } catch (err) {
     return res.status(500).json({ ok: false, verified: false, message: err.message });
@@ -1296,20 +1347,28 @@ app.post('/api/saas/verify-tenant-login', async (req, res) => {
       return res.status(400).json({ ok: false, authenticated: false });
     }
     const r = await query(
-      `SELECT admin_user, admin_pass_hash, owner_name, shop_name, phone, email, city FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
+      `SELECT id, admin_user, admin_pass_hash, owner_name, shop_name, phone, email, city FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
       [domain.toLowerCase()]
     ).catch(() => ({ rows: [] }));
     const row = r.rows[0];
     if (!row || !row.admin_pass_hash) {
-      return res.json({ ok: true, authenticated: false });
+      return res.json({ ok: true, authenticated: false, hasCloudAccount: false });
     }
-    const trimHash = crypto.createHash('sha256').update(`${domain}:${password}`).digest('hex');
-    const rawHash = crypto.createHash('sha256').update(`${domain}:${rawPassword}`).digest('hex');
+    const trimCheck = verifyTenantSecret(domain, password, row.admin_pass_hash);
+    const rawCheck = verifyTenantSecret(domain, rawPassword, row.admin_pass_hash);
+    const matched = trimCheck.ok ? trimCheck : rawCheck;
     const userOk = !row.admin_user || String(row.admin_user).trim().toLowerCase() === username;
-    if (userOk && (trimHash === row.admin_pass_hash || rawHash === row.admin_pass_hash)) {
+    if (userOk && matched.ok) {
+      if (matched.legacy) {
+        const upgraded = hashTenantSecret(domain, password);
+        query(`UPDATE mba_demo_requests SET admin_pass_hash = $1 WHERE id = $2`, [upgraded, row.id]).catch(() => {});
+      }
+      const tenantToken = jwt.sign({ purpose: 'tenant_session', domain, user: row.admin_user || 'admin' }, JWT_SECRET, { expiresIn: '30d' });
       return res.json({
         ok: true,
         authenticated: true,
+        hasCloudAccount: true,
+        tenantToken,
         adminUser: row.admin_user || 'admin',
         ownerName: row.owner_name || 'Administrator',
         shopName: row.shop_name || '',
@@ -1318,7 +1377,7 @@ app.post('/api/saas/verify-tenant-login', async (req, res) => {
         city: row.city || '',
       });
     }
-    return res.json({ ok: true, authenticated: false });
+    return res.json({ ok: true, authenticated: false, hasCloudAccount: true });
   } catch (err) {
     return res.status(500).json({ ok: false, authenticated: false, error: err.message });
   }
@@ -1350,12 +1409,11 @@ app.post('/api/saas/update-tenant-password', async (req, res) => {
       if (!currentPassword) {
         return res.status(403).json({ ok: false, error: 'Verification required before resetting password.' });
       }
-      const curHash = crypto.createHash('sha256').update(`${domain}:${currentPassword}`).digest('hex');
-      if (curHash !== row.admin_pass_hash) {
+      if (!verifyTenantSecret(domain, currentPassword, row.admin_pass_hash).ok) {
         return res.status(403).json({ ok: false, error: 'Current password does not match.' });
       }
     }
-    const nextHash = crypto.createHash('sha256').update(`${domain}:${newPassword}`).digest('hex');
+    const nextHash = hashTenantSecret(domain, newPassword);
     await query(
       `UPDATE mba_demo_requests SET admin_user = $1, admin_pass_hash = $2, updated_at = now() WHERE id = $3`,
       [username, nextHash, row.id]
@@ -1459,15 +1517,15 @@ async function approveSaasDomainTrial({ domain: rawDomain, clientName = '', prod
   const r = await query(
     `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, max_branches, max_counters, expires_at, notes, updated_at)
      VALUES ($1, $2, $3, 'trial', 'partner_enterprise', $4, $5, $6, $7, now())
-     ON CONFLICT (domain) DO UPDATE SET
-       client_name = COALESCE(NULLIF($2, ''), saas_domains.client_name),
-       product_code = $3,
-       status = 'trial',
-       max_branches = $4,
-       max_counters = $5,
-       expires_at = $6,
-       notes = COALESCE(NULLIF($7, ''), saas_domains.notes),
-       updated_at = now()
+      ON CONFLICT (domain) DO UPDATE SET
+        client_name = COALESCE(NULLIF($2, ''), saas_domains.client_name),
+        product_code = $3,
+        status = 'trial',
+        max_branches = $4,
+        max_counters = $5,
+        expires_at = CASE WHEN saas_domains.status IN ('trial','active') AND saas_domains.expires_at > now() THEN saas_domains.expires_at ELSE $6 END,
+        notes = COALESCE(NULLIF($7, ''), saas_domains.notes),
+        updated_at = now()
      RETURNING *`,
     [domain, clientName || defaultClientNameForProduct(domain, cleanProd), cleanProd, br, ct, expDate.toISOString(), notes || '1-Month (30d) Trial approved by Admin']
   );
@@ -2781,7 +2839,7 @@ app.get('/api/shopigo/sync', async (req, res) => {
     const [productsRes, customersRes, salesRes, settingsRes, storeRes] = await Promise.all([
       query(`SELECT * FROM shopigo_products WHERE tenant_id = $1 AND is_active = true ORDER BY name ASC LIMIT 1000`, [tenantId]).catch(() => ({ rows: [] })),
       query(`SELECT * FROM shopigo_customers WHERE tenant_id = $1 ORDER BY name ASC LIMIT 500`, [tenantId]).catch(() => ({ rows: [] })),
-      query(`SELECT * FROM shopigo_sales WHERE tenant_id = $1 ORDER BY id DESC LIMIT 200`, [tenantId]).catch(() => ({ rows: [] })),
+      query(`SELECT * FROM shopigo_sales WHERE tenant_id = $1 ORDER BY id DESC LIMIT 2000`, [tenantId]).catch(() => ({ rows: [] })),
       query(`SELECT * FROM shopigo_settings WHERE tenant_id = $1`, [tenantId]).catch(() => ({ rows: [] })),
       query(`SELECT table_key, data, updated_at FROM shopigo_sync_store WHERE tenant_id = $1`, [tenantId]).catch(() => ({ rows: [] })),
     ]);

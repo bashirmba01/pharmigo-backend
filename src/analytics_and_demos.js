@@ -385,9 +385,15 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
         }
       }
 
-      const adminPassHash = crypto.createHash('sha256').update(`${demoDomain}:${effectivePass}`).digest('hex');
+function hashSecret(domain, secret) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(`${String(domain || '').toLowerCase()}:${secret}`, salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+      const adminPassHash = hashSecret(demoDomain, effectivePass);
       const recoveryKey = `MBA-REC-${productCode}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-      const recoveryKeyHash = crypto.createHash('sha256').update(`${demoDomain}:${recoveryKey}`).digest('hex');
+      const recoveryKeyHash = hashSecret(demoDomain, recoveryKey);
 
       let trialGranted = false;
       let trialAlreadyUsed = false;
@@ -404,7 +410,7 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
       );
 
       if (ipRes.rows.length === 0) {
-        const expDate = new Date(Date.now() + 5 * 3600 * 1000 + 30 * 86400 * 1000);
+        const expDate = new Date(Date.now() + 30 * 86400 * 1000);
         await query(
           `INSERT INTO saas_ip_trials (ip_address, product_code, domain, client_name, country, region, city, status, trial_started_at, expires_at, last_seen_at, ping_count, user_agent, notes)
            VALUES ($1, $2, $3, $4, $5, $6, $7, 'trial', now(), $8, now(), 1, $9, $10)
@@ -412,24 +418,30 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
           [ipAddr, productCode, demoDomain, shopName, country, geo.region || '', city, expDate.toISOString(), ua, `Demo Req: ${ownerName} (${phone})`]
         );
 
-        await query(
+        const domUpsert = await query(
           `INSERT INTO saas_domains (domain, client_name, product_code, status, plan_tier, max_branches, max_counters, expires_at, notes, last_ip, last_country, ping_count, last_seen_at, updated_at)
            VALUES ($1, $2, $3, 'trial', 'demo_trial_30d', 10, 5, $4, $5, $6, $7, 1, now(), now())
            ON CONFLICT (domain) DO UPDATE SET
              client_name = CASE WHEN saas_domains.status = 'active' THEN saas_domains.client_name ELSE EXCLUDED.client_name END,
-             status = CASE WHEN saas_domains.status = 'active' THEN saas_domains.status ELSE 'trial' END,
-             expires_at = CASE WHEN saas_domains.status = 'active' THEN saas_domains.expires_at ELSE EXCLUDED.expires_at END,
+             status = CASE WHEN saas_domains.status IN ('active','trial','expired') THEN saas_domains.status ELSE 'trial' END,
+             expires_at = CASE WHEN saas_domains.status IN ('active','trial','expired') AND saas_domains.expires_at IS NOT NULL THEN saas_domains.expires_at ELSE EXCLUDED.expires_at END,
              notes = EXCLUDED.notes,
              last_ip = EXCLUDED.last_ip,
              last_country = EXCLUDED.last_country,
-             updated_at = now()`,
+             updated_at = now()
+           RETURNING *`,
           [demoDomain, shopName, productCode, expDate.toISOString(), `Owner: ${ownerName} · WA: ${phone} · ${planInterest}`, ipAddr, country]
         );
+        const savedDom = domUpsert.rows[0];
+        const actualExpDate = savedDom?.expires_at ? new Date(savedDom.expires_at) : expDate;
+        const evalNew = evaluateIpTrialRow({ status: savedDom?.status || 'trial', expires_at: actualExpDate.toISOString() });
 
-        trialGranted = true;
-        daysRemaining = 30;
-        expiresAt = expDate.toISOString().split('T')[0];
-        message = `1-Month (30-Day) Free Trial link created for "${shopName}"! Open your personalized portal below.`;
+        trialGranted = !evalNew.isLocked;
+        daysRemaining = Math.max(0, Number(evalNew.daysRemaining || 0));
+        expiresAt = actualExpDate.toISOString();
+        message = trialGranted
+          ? `1-Month (30-Day) Free Trial link created for "${shopName}"! Open your personalized portal below.`
+          : `Trial for "${shopName}" has already expired (${evalNew.expiresAt}). Upgrade to continue.`;
       } else {
         const ipRow = ipRes.rows[0];
         const ipEval = evaluateIpTrialRow(ipRow);
@@ -482,10 +494,17 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
         [
           reqCode, productCode, ownerName, shopName, shopSlug, demoDomain, demoUrl,
           phone, email, customUser, adminPassHash, recoveryKeyHash, city, country, planInterest, notes, ipAddr,
-          trialGranted, trialAlreadyUsed, expiresAt ? new Date(`${expiresAt}T23:59:59Z`).toISOString() : null,
+          trialGranted, trialAlreadyUsed, expiresAt ? (String(expiresAt).includes('T') ? new Date(expiresAt).toISOString() : new Date(`${expiresAt}T00:00:00Z`).toISOString()) : null,
           trialGranted ? 'trial_active' : 'pending_approval',
         ]
       );
+
+      // Readback verification so signup never falsely claims success if DB write failed
+      const savedReq = insReq.rows[0];
+      if (!savedReq || !savedReq.id || !savedReq.admin_pass_hash) {
+        return res.status(500).json({ ok: false, error: 'Account creation could not be verified. Please retry.' });
+      }
+      const { admin_pass_hash: _ph, recovery_key_hash: _rh, ...safeRequest } = savedReq;
 
       await query(
         `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, country, details)
@@ -493,6 +512,7 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
         [productCode, demoDomain, ipAddr, country, JSON.stringify({ reqCode, ownerName, shopName, phone, city, trialGranted })]
       ).catch(() => {});
 
+      const expiresDateOnly = expiresAt ? String(expiresAt).slice(0, 10) : null;
       return res.json({
         ok: true,
         requestCode: reqCode,
@@ -507,16 +527,16 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
         trialAlreadyUsed,
         existingTrialDomain: existingTrialDomain || undefined,
         existingTrialUrl: existingTrialUrl || undefined,
-        trialStartDate: new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10),
+        trialStartDate: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Karachi' }),
         daysRemaining,
-        expiresAt,
+        expiresAt: expiresDateOnly,
         adminUsername: customUser,
         recoveryKey,
         generatedPassword: autoGeneratedPass ? effectivePass : undefined,
         changePasswordNote: 'Keep your password and Recovery Key safe. You can update your password anytime inside Settings.',
         location: [city, country].filter(Boolean).join(', '),
         city,
-        request: insReq.rows[0],
+        request: safeRequest,
         message,
       });
     } catch (err) {
