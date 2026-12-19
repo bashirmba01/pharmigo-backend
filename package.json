@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
-    "seed": "node src/seed.js"
+    "seed": "node src/seed.js",
+    "test": "NODE_ENV=test DATABASE_URL=postgres://dummy:dummy@localhost:5432/dummy JWT_SECRET=test-secret-that-is-at-least-32-chars-long node --test test/auth.test.js test/http.test.js"
   },
   "dependencies": {
     "bcrypt": "^5.1.1",
@@ -17,5 +18,9 @@
     "jsonwebtoken": "^9.0.2",
     "msedge-tts": "^2.1.1",
     "pg": "^8.13.3"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite-socket": "^0.3.4"
   }
 }
