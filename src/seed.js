@@ -17,17 +17,23 @@ export async function runSeed() {
   const tenantId = tenantRes.rows[0].id;
   console.log(`✅ Tenant ID: ${tenantId}`);
 
-  // 2. Create Default License
-  await query(`
-    INSERT INTO licenses (license_key, tenant_id, tier, status, max_branches, max_devices, expires_at)
-    VALUES ('PHARM-MBA-7860-2026-PRO', $1, 'enterprise', 'active', 5, 20, now() + interval '10 years')
-    ON CONFLICT (license_key) DO NOTHING
-  `, [tenantId]);
+  // 2. License only when the owner provides one via env (no known default key)
+  const seedLicenseKey = String(process.env.SEED_LICENSE_KEY || '').trim();
+  if (seedLicenseKey) {
+    await query(`
+      INSERT INTO licenses (license_key, tenant_id, tier, status, max_branches, max_devices, expires_at)
+      VALUES ($1, $2, 'enterprise', 'active', 5, 20, now() + interval '10 years')
+      ON CONFLICT (license_key) DO NOTHING
+    `, [seedLicenseKey, tenantId]);
+  }
 
-  // 3. Create Admin and Cashier Users
+  // 3. Create Admin and Cashier Users — passwords from env or random (printed once)
+  const crypto = await import('crypto');
+  const adminPass = String(process.env.SEED_ADMIN_PASSWORD || '').trim() || `Mba#${crypto.randomBytes(6).toString('hex')}`;
+  const cashierPass = String(process.env.SEED_CASHIER_PASSWORD || '').trim() || `Mba#${crypto.randomBytes(6).toString('hex')}`;
   const salt = await bcrypt.genSalt(10);
-  const adminHash = await bcrypt.hash('admin123', salt);
-  const cashierHash = await bcrypt.hash('1234', salt);
+  const adminHash = await bcrypt.hash(adminPass, salt);
+  const cashierHash = await bcrypt.hash(cashierPass, salt);
 
   await query(`
     INSERT INTO users (tenant_id, username, password_hash, role)
@@ -189,7 +195,9 @@ export async function runSeed() {
     `, [tenantId, prodId, item.batch, item.expiry, item.stock, item.pPrice]);
   }
 
-  console.log('✅ Initial Seed Complete! Admin user: admin / admin123');
+  console.log('✅ Initial Seed Complete!');
+  console.log(`🔑 Admin login: admin / ${adminPass}  (change after first login)`);
+  console.log(`🔑 Cashier login: cashier / ${cashierPass}  (change after first login)`);
 }
 
 // Auto-run if executed directly

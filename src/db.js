@@ -5,7 +5,7 @@ import { initDesktopLicensingSchema } from './desktop_licensing.js';
 import { initAnalyticsAndDemoSchema } from './analytics_and_demos.js';
 const { Pool } = pg;
 
-if (!process.env.DATABASE_URL) {
+if (!process.env.DATABASE_URL && process.env.NODE_ENV !== 'test') {
   console.error('❌ DATABASE_URL not set in .env');
   process.exit(1);
 }
@@ -14,10 +14,16 @@ const isCloudPostgres = process.env.DATABASE_URL && (process.env.DATABASE_URL.in
 
 export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: isCloudPostgres ? { rejectUnauthorized: false } : undefined
+  ssl: isCloudPostgres ? { rejectUnauthorized: false } : undefined,
+  max: Number(process.env.PG_POOL_MAX) || 10,
 });
 
+let queryOverride = null;
+// Test hook: lets unit/integration tests inject an in-memory query fake.
+export function __setQueryForTests(fn) { queryOverride = fn; }
+
 export async function query(sql, params = []) {
+  if (queryOverride) return queryOverride(sql, params);
   const client = await pool.connect();
   try {
     return await client.query(sql, params);
@@ -628,6 +634,51 @@ export async function initSchema() {
   `);
   await query(`CREATE INDEX IF NOT EXISTS idx_saas_ip_trials_status ON saas_ip_trials (status, expires_at DESC)`).catch(() => {});
   await query(`CREATE INDEX IF NOT EXISTS idx_saas_ip_trials_seen ON saas_ip_trials (last_seen_at DESC)`).catch(() => {});
+
+  // --- Recovery OTPs (DB-backed, hashed, single-use) ---
+  await query(`
+    CREATE TABLE IF NOT EXISTS saas_recovery_otps (
+      domain text NOT NULL,
+      email text NOT NULL,
+      otp_hash text NOT NULL,
+      attempts int NOT NULL DEFAULT 0,
+      expires_at timestamptz NOT NULL,
+      created_at timestamptz DEFAULT now(),
+      PRIMARY KEY (domain, email)
+    )
+  `);
+
+  // --- Tenant-composite uniqueness (Round 7): client-generated ids are only
+  // unique within a tenant. Single-column PKs let one tenant's sync-batch
+  // overwrite another tenant's rows via ON CONFLICT (id). Move to composite
+  // (tenant_id, id) keys; each step is guarded so live data issues only warn.
+  const compositePk = async (table, cols) => {
+    try {
+      await query(`ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${table}_pkey`);
+      await query(`ALTER TABLE ${table} ADD PRIMARY KEY (${cols})`);
+    } catch (e) {
+      console.warn(`Composite PK migration warning (${table}):`, e.message);
+    }
+  };
+  await compositePk('school_students', 'tenant_id, id');
+  await compositePk('school_teachers', 'tenant_id, id');
+  await compositePk('school_classes', 'tenant_id, id');
+  await compositePk('school_fees', 'tenant_id, id');
+  await compositePk('school_transactions', 'tenant_id, id');
+  await compositePk('shopigo_products', 'tenant_id, id');
+  await compositePk('shopigo_customers', 'tenant_id, id');
+  await compositePk('restaurant_menu_items', 'tenant_id, id');
+  await compositePk('restaurant_tables', 'tenant_id, id');
+  try {
+    await query(`ALTER TABLE restaurant_orders DROP CONSTRAINT IF EXISTS restaurant_orders_order_id_key`);
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_restaurant_orders_tenant_order ON restaurant_orders (tenant_id, order_id)`);
+    await query(`ALTER TABLE shopigo_sales DROP CONSTRAINT IF EXISTS shopigo_sales_client_uuid_key`);
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_shopigo_sales_tenant_uuid ON shopigo_sales (tenant_id, client_uuid)`);
+    await query(`ALTER TABLE restaurant_settings DROP CONSTRAINT IF EXISTS restaurant_settings_key_key`);
+    await query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_restaurant_settings_tenant_key ON restaurant_settings (tenant_id, key)`);
+  } catch (e) {
+    console.warn('Composite unique migration warning:', e.message);
+  }
 
   await initDesktopLicensingSchema(query);
   await initAnalyticsAndDemoSchema(query);

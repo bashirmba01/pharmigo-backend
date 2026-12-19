@@ -84,8 +84,8 @@ export function generateFormattedLicenseKey(productCode = 'BADUB') {
 }
 
 // Legacy / Hybrid MBA-<PROD>-<EXPHEX>-<LIMITS>-<HWID8>-<SIG> algorithms (D:\school ERP & Desktop Suite)
-const LEGACY_MASTER_SALT = 'MBA_SEC_2026_MASTER_SALT_9874';
-const LEGACY_REVOKE_SALT = 'MBA_SEC_2026_MASTER_SALT_9874_REVOKE';
+const LEGACY_MASTER_SALT = String(process.env.MBA_LEGACY_SALT || 'MBA_SEC_2026_MASTER_SALT_9874'); // legacy offline keys; server validation is DB-backed
+const LEGACY_REVOKE_SALT = String(process.env.MBA_LEGACY_REVOKE_SALT || 'MBA_SEC_2026_MASTER_SALT_9874_REVOKE');
 
 export function normalizeHwid8(rawHwid) {
   return String(rawHwid || '').trim().replace(/[^A-Za-z0-9]/g, '').slice(-8).toUpperCase();
@@ -304,6 +304,16 @@ function compareSemver(a, b) {
 }
 
 export function mountDesktopAndAdminRoutes(app, deps) {
+  const desktopHits = new Map();
+  function desktopRateLimit(req, res, next) {
+    const ip = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+    const nowMs = Date.now();
+    const recent = (desktopHits.get(ip) || []).filter((t) => nowMs - t < 15 * 60 * 1000);
+    if (recent.length >= 20) return res.status(429).json({ ok: false, error: 'Too many attempts. Please try again later.' });
+    recent.push(nowMs);
+    desktopHits.set(ip, recent);
+    return next();
+  }
   const { query, keyDir, jwtSecret } = deps;
   const { privateKeyPem, publicKeyPem } = loadOrCreateEd25519KeyPair(keyDir);
   const resolvedJwtSecret = jwtSecret || process.env.JWT_SECRET || crypto.createHash('sha256').update(privateKeyPem).digest('hex');
@@ -327,7 +337,8 @@ export function mountDesktopAndAdminRoutes(app, deps) {
     }
     const secretHeader = String(req.headers['x-mba-admin-secret'] || '').trim();
     const expectedSecret = resolveExpectedAdminSecret();
-    if (expectedSecret && secretHeader && secretHeader === expectedSecret) {
+    const _a = Buffer.from(secretHeader); const _b = Buffer.from(expectedSecret);
+    if (expectedSecret && _a.length === _b.length && _a.length > 0 && crypto.timingSafeEqual(_a, _b)) {
       req.admin = { role: 'mba_super_admin', via: 'header_secret' };
       return next();
     }
@@ -562,7 +573,7 @@ export function mountDesktopAndAdminRoutes(app, deps) {
     res.json({ ok: true });
   });
 
-  app.post('/api/v2/desktop/trial/start', async (req, res) => {
+  app.post('/api/v2/desktop/trial/start', desktopRateLimit, async (req, res) => {
     try {
       const productCode = String(req.body?.product || 'BADUB').toUpperCase();
       const hwidHash = String(req.body?.hwid || '').trim().toUpperCase();
@@ -648,7 +659,7 @@ export function mountDesktopAndAdminRoutes(app, deps) {
     }
   });
 
-  app.post('/api/v2/desktop/activate', async (req, res) => {
+  app.post('/api/v2/desktop/activate', desktopRateLimit, async (req, res) => {
     try {
       const productCode = String(req.body?.product || 'BADUB').toUpperCase();
       const hwidHash = String(req.body?.hwid || '').trim().toUpperCase();
@@ -848,15 +859,27 @@ export function mountDesktopAndAdminRoutes(app, deps) {
   // ------------------------------------------------------------------
   // 2. ADMIN AUTH & LIVE SAAS DASHBOARD APIS (/api/v2/admin/*)
   // ------------------------------------------------------------------
+  const adminLoginAttempts = new Map();
   app.post('/api/v2/admin/login', (req, res) => {
+    const ipKey = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+    const nowMs = Date.now();
+    const recent = (adminLoginAttempts.get(ipKey) || []).filter((t) => nowMs - t < 15 * 60 * 1000);
+    if (recent.length >= 10) {
+      return res.status(429).json({ ok: false, error: 'Too many attempts. Please try again later.' });
+    }
     const secret = String(req.body?.secret || '').trim();
     const expected = resolveExpectedAdminSecret();
     if (!expected) {
       return res.status(503).json({ ok: false, error: 'MBA_ADMIN_SECRET is not configured on backend server.' });
     }
-    if (!secret || secret !== expected) {
+    const a = Buffer.from(secret); const b = Buffer.from(expected);
+    const match = a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+    if (!match) {
+      recent.push(nowMs);
+      adminLoginAttempts.set(ipKey, recent);
       return res.status(401).json({ ok: false, error: 'Invalid Master Admin credentials.' });
     }
+    adminLoginAttempts.delete(ipKey);
     const token = jwt.sign({ role: 'mba_super_admin' }, resolvedJwtSecret, { expiresIn: '24h' });
     return res.json({ ok: true, token, brand: 'MBA SoftHub' });
   });
