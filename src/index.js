@@ -12,6 +12,7 @@ import { mountDesktopAndAdminRoutes } from './desktop_licensing.js';
 import { mountSaasAiRoutes } from './saasAiCopilot.js';
 import { mountAnalyticsAndDemoRoutes } from './analytics_and_demos.js';
 import { mountSynvoiceProxyRoutes } from './synvoice_proxy.js';
+import { sendOtpEmail, validateResendConfig, logResendBootStatus } from './otpMail.js';
 import {
   resolveJwtSecret, timingSafeEqualStr, createRateLimiter,
   hashTenantSecret, verifyTenantSecret, stripCredentials,
@@ -30,6 +31,7 @@ const JWT_SECRET = resolveJwtSecret();
 // Rollout grace for pre-Round-7 clients that send no token yet. Default OFF.
 const ALLOW_LEGACY_UNAUTH_SYNC = String(process.env.ALLOW_LEGACY_UNAUTH_SYNC || '') === '1';
 if (ALLOW_LEGACY_UNAUTH_SYNC) console.warn('⚠️ ALLOW_LEGACY_UNAUTH_SYNC=1 — unauthenticated sync grace is ON. Turn off after web clients send tokens.');
+logResendBootStatus();
 
 // Middlewares — CORS restricted to MBA portals + local dev (no reflect-any).
 const CORS_EXTRA = String(process.env.CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -352,6 +354,7 @@ app.get('/api/health', (req, res) => {
     timestamp: new Date().toISOString(),
     uptime: Math.round(process.uptime()),
     database: 'PostgreSQL Active',
+    emailOtp: validateResendConfig().configured ? 'configured' : 'not_configured',
   });
 });
 
@@ -737,6 +740,14 @@ async function handleSaasStatusOrHeartbeat(req, res) {
     const userAgent = String(req.headers['user-agent'] || '').slice(0, 200);
     const canonProd = canonicalSaasProduct(row.product_code || productCode);
     const evalRes = evaluateSaasRow(row);
+    // License key is a credential: include it in status responses ONLY for
+    // the tenant itself (valid tenant token) or master admin.
+    let statusPrivileged = isMasterAuthorized(req);
+    if (!statusPrivileged && row.license_key) {
+      const auth = await tenantAuth.resolveAuth(req, row.domain).catch(() => ({ ok: false }));
+      statusPrivileged = !!auth.ok;
+    }
+    const statusLicense = statusPrivileged && row.license_key ? { licenseKey: row.license_key } : {};
 
     // 1. If Domain is explicitly REVOKED by admin -> locked
     if (row.status === 'revoked') {
@@ -752,6 +763,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
         maxBranches: row.max_branches,
         maxCounters: row.max_counters,
         serverUtc: new Date().toISOString(),
+        ...statusLicense,
         ...evalRes,
       });
     }
@@ -770,6 +782,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
         maxBranches: row.max_branches,
         maxCounters: row.max_counters,
         serverUtc: new Date().toISOString(),
+        ...statusLicense,
         ...evalRes,
       });
     }
@@ -818,6 +831,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
           ipTrialUsed: true,
           trialClaimedOnDomain: ipRow.domain,
           trialDaysAvailable: 0,
+          ...statusLicense,
           serverUtc: new Date().toISOString(),
           isLocked: true,
           status: 'unactivated',
@@ -866,6 +880,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
         trialScope: 'ip',
         trialDaysAvailable: 30,
         serverUtc: new Date().toISOString(),
+        ...statusLicense,
         ...ipEval,
       });
     }
@@ -887,6 +902,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
         trialScope: 'domain',
         trialDaysAvailable: 30,
         serverUtc: new Date().toISOString(),
+        ...statusLicense,
         ...evalRes,
       });
     }
@@ -903,7 +919,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
       planTier: row.plan_tier,
       maxBranches: row.max_branches,
       maxCounters: row.max_counters,
-      licenseKey: row.license_key,
+      ...statusLicense,
       ipAddress: ipAddr,
       ipTrialUsed: false,
       trialDaysAvailable: 30,
@@ -979,8 +995,18 @@ app.post('/api/saas/start-trial', signupLimiter.middleware, async (req, res) => 
       const claimedDom = String(ipRow.domain || '').toLowerCase();
       const reqDom = String(domain || '').toLowerCase();
       if (claimedDom && claimedDom !== reqDom && !sharedRootHosts.has(reqDom)) {
+        const evalClaimed = evaluateIpTrialRow(ipRow);
         return res.status(403).json({
           ok: false,
+          status: 'ip_trial_claimed',
+          approvalRequired: true,
+          trialGranted: false,
+          existingTrial: {
+            slug: claimedDom.split('.')[0],
+            domain: claimedDom,
+            expiresAt: evalClaimed.expiresAt || null,
+            daysRemaining: Math.max(0, Number(evalClaimed.daysRemaining || 0)),
+          },
           message: `Free 1-Month (30-Day) Trial already claimed on "${ipRow.client_name || ipRow.domain}" from this IP (${ipAddr}). Use your original trial portal or upgrade for $5/month or $120 Lifetime.`,
         });
       }
@@ -989,6 +1015,15 @@ app.post('/api/saas/start-trial', signupLimiter.middleware, async (req, res) => 
         await query(`UPDATE saas_ip_trials SET status = 'expired', last_seen_at = now() WHERE id = $1`, [ipRow.id]).catch(() => {});
         return res.status(403).json({
           ok: false,
+          status: 'ip_trial_claimed',
+          approvalRequired: true,
+          trialGranted: false,
+          existingTrial: {
+            slug: claimedDom ? claimedDom.split('.')[0] : null,
+            domain: claimedDom || null,
+            expiresAt: evalIp.expiresAt || null,
+            daysRemaining: 0,
+          },
           message: `Free 1-Month (30-Day) Trial already used from this IP (${ipAddr}). Upgrade for $5/month or $120 Lifetime!`,
         });
       }
@@ -1242,9 +1277,8 @@ app.post('/api/saas/request-recovery-otp', otpRequestLimiter.middleware, async (
     if (!domain || !email || !email.includes('@')) {
       return res.status(400).json({ ok: false, message: GENERIC_RECOVERY_FAIL_MSG });
     }
-    const resendKey = process.env.RESEND_API_KEY || '';
-    if (!resendKey) {
-      console.warn('RESEND_API_KEY not configured — Email OTP unavailable');
+    if (!validateResendConfig().configured) {
+      console.warn(`[otp] request for ${domain}: Email OTP unavailable — ${validateResendConfig().problems.join('; ')}`);
       return res.status(503).json({ ok: false, message: 'Email OTP delivery is unavailable. Please verify using your secret Recovery Key or Cloud License Key.' });
     }
     const reqRes = await query(
@@ -1263,17 +1297,8 @@ app.post('/api/saas/request-recovery-otp', otpRequestLimiter.middleware, async (
        ON CONFLICT (domain, email) DO UPDATE SET otp_hash = EXCLUDED.otp_hash, attempts = 0, expires_at = EXCLUDED.expires_at, created_at = now()`,
       [domain, email, hashOtp(domain, email, otp)]
     );
-    const mailRes = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${resendKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: process.env.RESEND_FROM || 'MBA SoftHub <noreply@mbasofthub.com>',
-        to: [email],
-        subject: `Admin Password Reset OTP (${domain})`,
-        text: `Your MBA SoftHub portal verification code for ${domain} is: ${otp} (valid for 10 minutes).`,
-      }),
-    });
-    if (!mailRes.ok) {
+    const mail = await sendOtpEmail({ domain, email, otp });
+    if (!mail.ok) {
       await query(`DELETE FROM saas_recovery_otps WHERE domain = $1 AND email = $2`, [domain, email]).catch(() => {});
       return res.status(502).json({ ok: false, message: 'Unable to send OTP email right now. Use your Recovery Key or Cloud License Key.' });
     }
@@ -1479,6 +1504,54 @@ app.get('/api/saas/domains', async (req, res) => {
     res.json({ ok: true, domains });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// 4a. Master-only cleanup of placeholder domains auto-created by the OLD
+// backend for slugs that never signed up (pre-Round-7 status auto-register).
+// A row is a placeholder ONLY when every guard holds: status 'unactivated',
+// no license key, no demo request (no cloud account), no sync data in any
+// product store, no users. Dry-run is the default; deletion needs
+// { dryRun: false } explicitly. Real tenants can never match these guards.
+app.post('/api/saas/admin/cleanup-placeholders', async (req, res) => {
+  if (!isMasterAuthorized(req)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
+  }
+  const dryRun = req.body?.dryRun !== false;
+  try {
+    const candidates = await query(
+      `SELECT d.domain, d.client_name, d.product_code, d.status, d.created_at
+         FROM saas_domains d
+        WHERE d.status = 'unactivated'
+          AND COALESCE(NULLIF(d.license_key, ''), '') = ''
+          AND NOT EXISTS (SELECT 1 FROM mba_demo_requests r WHERE LOWER(r.demo_domain) = LOWER(d.domain))
+          AND NOT EXISTS (SELECT 1 FROM school_students s WHERE s.tenant_id = d.domain)
+          AND NOT EXISTS (SELECT 1 FROM restaurant_orders o WHERE o.tenant_id = d.domain)
+          AND NOT EXISTS (SELECT 1 FROM tenants t WHERE t.slug = d.domain)
+          AND NOT EXISTS (SELECT 1 FROM licenses l WHERE l.license_key = d.license_key AND COALESCE(NULLIF(d.license_key, ''), '') <> '')
+        ORDER BY d.created_at ASC`
+    );
+    const rows = candidates.rows.map((r) => ({
+      domain: r.domain,
+      clientName: r.client_name,
+      productCode: r.product_code,
+      status: r.status,
+      createdAt: r.created_at,
+      reasons: ['status=unactivated', 'no license key', 'no demo request / cloud account', 'no school/restaurant sync data', 'no pharmacy tenant record'],
+    }));
+    let deleted = [];
+    if (!dryRun && rows.length > 0) {
+      const domains = rows.map((r) => r.domain);
+      const del = await query(`DELETE FROM saas_domains WHERE domain = ANY($1::text[]) RETURNING domain`, [domains]);
+      deleted = del.rows.map((r) => r.domain);
+      await query(
+        `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, country, details) VALUES ('ALL', 'placeholder_cleanup', '', $1, 'PK', $2::jsonb)`,
+        [clientIp(req), JSON.stringify({ deleted })]
+      ).catch(() => {});
+    }
+    return res.json({ ok: true, dryRun, candidateCount: rows.length, candidates: rows, deleted });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
   }
 });
 
