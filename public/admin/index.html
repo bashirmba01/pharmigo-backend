@@ -2823,6 +2823,19 @@
                       `Cloud Key: ${res.licenseKey}\nWhatsApp Support: +1 470 685 7449`,
                   });
                 }
+                if (res.recoveryKey) {
+                  showGeneratedKeyModal({
+                    title: 'Recovery Key (shown once)',
+                    meta: `Shop: ${d.shop_name} · Link: ${d.demo_domain}`,
+                    key: res.recoveryKey,
+                    waMsg:
+                      `Assalam-o-Alaikum ${d.owner_name || ''},\n` +
+                      `Your portal for *${d.shop_name}* (${d.product_code}) Recovery Key:\n\n` +
+                      `Recovery Key: ${res.recoveryKey}\n\n` +
+                      `Keep it private. Use it with Forgot Password if you ever lose your password. It works once and a new key is issued after use.\n` +
+                      `Portal: ${d.demo_url}\nWhatsApp Support: +1 470 685 7449`,
+                  });
+                }
               } catch (err) {
                 showToast(err.message || 'Action failed.', true);
               }
@@ -2843,10 +2856,18 @@
               const digits = String(d.phone || '').replace(/[^0-9]/g, '');
               window.open(digits ? `https://wa.me/${digits}?text=${msg}` : `https://wa.me/14706857449?text=${msg}`, '_blank', 'noopener');
             });
+            const bRecD = el('button', 'btn btn-sm', 'Recovery Key');
+            bRecD.type = 'button'; bRecD.style.marginLeft = '4px';
+            bRecD.title = d.recoveryKeyAvailable ? 'Reissue a new Recovery Key (old key stops working)' : 'Issue a Recovery Key for this portal';
+            bRecD.addEventListener('click', () => {
+              if (window.confirm(`Issue a NEW Recovery Key for ${d.shop_name}? Any previous Recovery Key will stop working. The new key is shown once.`)) {
+                runDemoAct({ action: 'reissue_recovery_key', id: d.id }, true);
+              }
+            });
             const bDelD = el('button', 'btn btn-sm btn-danger', 'Del');
             bDelD.type = 'button'; bDelD.style.marginLeft = '4px';
             bDelD.addEventListener('click', () => runDemoAct({ action: 'delete', id: d.id }));
-            tdAct.append(bTrD, bKeyD, bWaD, bDelD);
+            tdAct.append(bTrD, bKeyD, bRecD, bWaD, bDelD);
             tr.appendChild(tdAct);
             tbDem.appendChild(tr);
           });
