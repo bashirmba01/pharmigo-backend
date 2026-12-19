@@ -1555,6 +1555,89 @@ app.post('/api/saas/admin/cleanup-placeholders', async (req, res) => {
   }
 });
 
+// 4a2. Master-only Recovery Key reissue (Round 13). Mints a NEW one-time
+// Recovery Key for a tenant, invalidating every previous key (hashes on all
+// demo-request rows for the domain are cleared except the new one). Only the
+// hash is stored; the key value is returned ONCE in this response and never
+// logged. Use when a tenant admin is locked out (e.g. snapshot admin with no
+// password set): the owner verifies with the new key via
+// /api/saas/verify-recovery, then sets a password via
+// /api/saas/update-tenant-password (which rotates the key again).
+app.post('/api/saas/admin/reissue-recovery-key', async (req, res) => {
+  if (!isMasterAuthorized(req)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
+  }
+  try {
+    const tenantSlug = String(req.body?.tenantSlug || req.body?.domain || '').trim().toLowerCase();
+    if (!tenantSlug) {
+      return res.status(400).json({ ok: false, error: 'tenantSlug is required.' });
+    }
+    // Accept a bare slug or a full tenant domain.
+    const domRes = await query(
+      `SELECT domain, client_name, product_code, status FROM saas_domains
+        WHERE LOWER(domain) = $1 OR LOWER(domain) LIKE $2
+        ORDER BY (LOWER(domain) = $1) DESC, updated_at DESC LIMIT 1`,
+      [tenantSlug, `${tenantSlug}.%`]
+    ).catch(() => ({ rows: [] }));
+    const reqRes = await query(
+      `SELECT id, demo_domain, product_code FROM mba_demo_requests
+        WHERE LOWER(demo_domain) = $1 OR LOWER(demo_domain) LIKE $2
+        ORDER BY (LOWER(demo_domain) = $1) DESC, created_at DESC LIMIT 1`,
+      [tenantSlug, `${tenantSlug}.%`]
+    ).catch(() => ({ rows: [] }));
+    const matchedDomain = domRes.rows[0]?.domain || reqRes.rows[0]?.demo_domain || '';
+    if (!matchedDomain) {
+      return res.status(404).json({ ok: false, error: 'Tenant not found.' });
+    }
+    const domain = normalizeTenant(matchedDomain);
+    const productCode = canonicalSaasProduct(domRes.rows[0]?.product_code || reqRes.rows[0]?.product_code || 'PHM');
+    const recoveryKey = `MBA-REC-${productCode}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const recoveryKeyHash = hashTenantSecret(domain, recoveryKey);
+
+    if (reqRes.rows[0]) {
+      // Invalidate old keys everywhere verify-recovery looks (latest rows),
+      // then store the new hash on the latest request row.
+      await query(
+        `UPDATE mba_demo_requests SET recovery_key_hash = '', updated_at = now() WHERE LOWER(demo_domain) = $1 AND id <> $2`,
+        [domain.toLowerCase(), reqRes.rows[0].id]
+      );
+      await query(
+        `UPDATE mba_demo_requests SET recovery_key_hash = $1, updated_at = now() WHERE id = $2`,
+        [recoveryKeyHash, reqRes.rows[0].id]
+      );
+    } else {
+      // Domain exists but has no cloud account row yet (e.g. sync-created
+      // tenant): provision a minimal request row holding only the new key
+      // hash. admin_pass_hash stays empty, so the Set Password flow
+      // (verify-recovery -> update-tenant-password) creates the password.
+      await query(
+        `INSERT INTO mba_demo_requests (
+           request_code, product_code, owner_name, shop_name, shop_slug, demo_domain, demo_url,
+           phone, email, admin_user, admin_pass_hash, recovery_key_hash, city, country, plan_interest, notes, ip_address,
+           trial_granted, trial_already_used, status
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,'','',$8,'',$9,'','PK','Recovery Reissue','Recovery Key reissued by admin (Round 13)',$10,false,false,'trial_active')`,
+        [
+          `REQ-REC-${crypto.randomBytes(3).toString('hex').toUpperCase()}`, productCode,
+          domRes.rows[0]?.client_name || 'Administrator', domRes.rows[0]?.client_name || domain,
+          domain.split('.')[0] || 'portal', domain, `https://${domain}/`,
+          'admin', recoveryKeyHash, clientIp(req),
+        ]
+      );
+    }
+
+    // Audit the reissue WITHOUT the key value.
+    await query(
+      `INSERT INTO mba_activity_logs (product_code, event_type, domain, ip_address, country, details)
+       VALUES ($1, 'recovery_key_reissued', $2, $3, 'PK', $4::jsonb)`,
+      [productCode, domain, clientIp(req), JSON.stringify({ tenantSlug, reissuedAt: new Date().toISOString() })]
+    ).catch(() => {});
+
+    return res.json({ ok: true, tenantSlug: domain.split('.')[0], domain, recoveryKey, note: 'Store this key now — it is shown once and only its hash is kept.' });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // 4b. Master Keygen Admin: List ALL Per-IP 30-Day Web Trials & Manage IP Trials
 app.post('/api/saas/admin/ip-trial/action', async (req, res) => {
   if (!isMasterAuthorized(req)) {
