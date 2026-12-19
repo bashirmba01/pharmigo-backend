@@ -12,17 +12,40 @@ import { mountDesktopAndAdminRoutes } from './desktop_licensing.js';
 import { mountSaasAiRoutes } from './saasAiCopilot.js';
 import { mountAnalyticsAndDemoRoutes } from './analytics_and_demos.js';
 import { mountSynvoiceProxyRoutes } from './synvoice_proxy.js';
+import {
+  resolveJwtSecret, timingSafeEqualStr, createRateLimiter,
+  hashTenantSecret, verifyTenantSecret, stripCredentials,
+  computeDomainHash8 as computeDomainHash8Auth, computeSaasSignature as computeSaasSignatureAuth,
+  buildSaasLicenseKey, verifySaasLicenseKey, saasSalt, LEGACY_SAAS_SALT,
+  createTenantAuth, auditLog, hashOtp,
+} from './auth.js';
 
 const __filename_idx = fileURLToPath(import.meta.url);
 const __dirname_idx = path.dirname(__filename_idx);
 
 const app = express();
 const PORT = process.env.PORT || 4001;
-const JWT_SECRET = process.env.JWT_SECRET || 'pharmigo_mba_secret_key_2026_secure';
+// Fail closed in production when JWT_SECRET is missing/weak (no hardcoded fallback).
+const JWT_SECRET = resolveJwtSecret();
+// Rollout grace for pre-Round-7 clients that send no token yet. Default OFF.
+const ALLOW_LEGACY_UNAUTH_SYNC = String(process.env.ALLOW_LEGACY_UNAUTH_SYNC || '') === '1';
+if (ALLOW_LEGACY_UNAUTH_SYNC) console.warn('⚠️ ALLOW_LEGACY_UNAUTH_SYNC=1 — unauthenticated sync grace is ON. Turn off after web clients send tokens.');
 
-// Middlewares
+// Middlewares — CORS restricted to MBA portals + local dev (no reflect-any).
+const CORS_EXTRA = String(process.env.CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
+function corsOriginAllowed(origin) {
+  if (!origin) return true; // curl / native apps send no Origin
+  try {
+    const u = new URL(origin);
+    const host = u.hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1') return true;
+    if (host === 'mbasofthub.com' || host.endsWith('.mbasofthub.com')) return true;
+    if (host.endsWith('.pages.dev')) return true;
+    return CORS_EXTRA.includes(origin);
+  } catch { return false; }
+}
 app.use(cors({
-  origin: (origin, cb) => cb(null, origin || true),
+  origin: (origin, cb) => cb(null, corsOriginAllowed(origin)),
   credentials: true,
 }));
 app.use(express.json({ limit: '50mb' }));
@@ -59,8 +82,10 @@ let currentSequence = 0;
 // ─────────────────────────────────────────────────────────────
 // MULTI-TENANT & SAAS DOMAIN HELPERS
 // ─────────────────────────────────────────────────────────────
-const MBA_SAAS_SALT = 'MBA_SEC_2026_SAAS_CLOUD_9874';
-const MBA_MASTER_SECRET = process.env.MBA_ADMIN_SECRET || 'MBA_SEC_2026_MASTER_SALT_9874';
+// License signing salt comes from env (MBA_SAAS_SALT). The legacy salt that
+// shipped in source is only honoured for keys already stored on a domain.
+// Master secret is env-only; when unset, master endpoints stay locked.
+const MBA_MASTER_SECRET = String(process.env.MBA_ADMIN_SECRET || '').trim();
 
 function normalizeTenant(raw) {
   let clean = String(raw || '').trim().toLowerCase();
@@ -92,34 +117,9 @@ function resolveTenantId(req, fallback = 'pharmigo.mbasofthub.com') {
   return normalizeTenant(raw);
 }
 
-function computeDomainHash8(domain) {
-  const d = normalizeTenant(domain);
-  let h1 = 0xdeadbeef ^ d.length;
-  let h2 = 0x41c6ce57 ^ d.length;
-  for (let i = 0; i < d.length; i++) {
-    const ch = d.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  const val = ((h1 ^ h2) >>> 0);
-  return val.toString(16).toUpperCase().padStart(8, '0');
-}
-
+function computeDomainHash8(domain) { return computeDomainHash8Auth(domain, normalizeTenant); }
 function computeSaasSignature(productCode, expHex, limitsHex, domainHash8) {
-  const raw = `${productCode.toUpperCase()}|${expHex.toUpperCase()}|${limitsHex.toUpperCase()}|${domainHash8.toUpperCase()}|${MBA_SAAS_SALT}`;
-  let h1 = 0xdeadbeef ^ raw.length;
-  let h2 = 0x41c6ce57 ^ raw.length;
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  const combined = (4294967296 * (2097151 & h2) + (h1 >>> 0));
-  return (combined % 0xffffff).toString(16).toUpperCase().padStart(6, '0');
+  return computeSaasSignatureAuth(productCode, expHex, limitsHex, domainHash8, saasSalt() || LEGACY_SAAS_SALT);
 }
 
 function defaultClientNameForProduct(domain, productCode = 'PHM') {
@@ -149,94 +149,8 @@ function isProductCodeCompatible(keyProductCode, expectedProduct) {
   return k === e;
 }
 
-function verifySaasLicenseKeyServer(keyInput, domain, expectedProduct = '') {
-  const cleanKey = String(keyInput || '').trim().toUpperCase();
-  const parts = cleanKey.split('-');
-
-  if (cleanKey === 'PHARM-RENEW-30D' || cleanKey === 'PHARM-RENEW-1Y') {
-    const months = cleanKey === 'PHARM-RENEW-1Y' ? 12 : 1;
-    const exp = new Date();
-    exp.setMonth(exp.getMonth() + months);
-    return { valid: true, expiresAt: exp, isLifetime: false, maxBranches: 50, maxCounters: 20, planTier: 'partner_enterprise', productCode: expectedProduct || 'PHM', cleanKey };
-  }
-
-  // Format: MBA-SAAS-[PROD]-[EXPHEX]-[LIMITS]-[DOMAINHASH8]-[SIG]
-  if (parts.length === 7 && parts[0] === 'MBA' && parts[1] === 'SAAS') {
-    const productCode = parts[2];
-    const expHex = parts[3];
-    const limitsHex = parts[4];
-    const keyDomainHash = parts[5];
-    const keySig = parts[6];
-
-    const allowedProducts = new Set([
-      'PHM', 'PHARMIGO', 'SCH', 'MAD', 'SCHOOL',
-      'RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY',
-      'SHP', 'SHOPIGO', 'CHK', 'GAR', 'GRO', 'RET', 'SRV', 'BAG', 'PAI', 'ALL',
-    ]);
-    if (!allowedProducts.has(productCode)) {
-      return { valid: false, message: `Unsupported Product Code: ${productCode}` };
-    }
-    if (!isProductCodeCompatible(productCode, expectedProduct)) {
-      return { valid: false, message: `Product Mismatch: Key is for ${productCode}, not ${expectedProduct}` };
-    }
-
-    const expectedHash = computeDomainHash8(domain);
-    if (keyDomainHash !== expectedHash && keyDomainHash !== 'ANYCLOUD') {
-      return { valid: false, message: `Domain Mismatch: Key is bound to another portal domain (${keyDomainHash}), not "${normalizeTenant(domain)}" (${expectedHash})` };
-    }
-
-    const expectedSig = computeSaasSignature(productCode, expHex, limitsHex, keyDomainHash);
-    if (keySig !== expectedSig) {
-      return { valid: false, message: 'Invalid SaaS Cryptographic Signature' };
-    }
-
-    let expiresAt = null;
-    let isLifetime = false;
-    if (expHex === 'FFFF') {
-      isLifetime = true;
-      expiresAt = new Date('2099-12-31T23:59:59Z');
-    } else {
-      const expEpoch = parseInt(expHex, 16);
-      expiresAt = new Date(expEpoch * 86400 * 1000);
-      if (expiresAt.getTime() < Date.now()) {
-        return { valid: false, message: `SaaS License Key Expired on ${expiresAt.toISOString().split('T')[0]}` };
-      }
-    }
-
-    const limits = parseInt(limitsHex, 16) || 0x3214;
-    const maxBranches = Math.max(1, (limits >> 8) & 0xff);
-    const maxCounters = Math.max(1, limits & 0xff);
-    const planTier = maxBranches > 1 ? 'partner_enterprise' : (maxCounters > 1 ? 'single_shop_cloud' : 'starter');
-    const normalizedProd = productCode === 'ALL' ? (expectedProduct || 'PHM') : productCode;
-    return { valid: true, expiresAt, isLifetime, maxBranches, maxCounters, planTier, productCode: normalizedProd, cleanKey };
-  }
-
-  // Legacy HWID-free universal format: PHARM-[EXPHEX]-[CHECK1]-[CHECK2]-[TAG]
-  if (parts.length === 5 && parts[0] === 'PHARM') {
-    const expHex = parts[1];
-    const check1 = parts[2];
-    const check2 = parts[3];
-    const expEpoch = parseInt(expHex, 16);
-    const expectedCheck1 = ((expEpoch ^ 0x5a7f) & 0xffff).toString(16).toUpperCase().padStart(4, '0');
-    if (check1 !== expectedCheck1) {
-      return { valid: false, message: 'Cryptographic Checksum Failed' };
-    }
-    const bc = parseInt(check2, 16) ^ 0x3c9a;
-    const maxBranches = Math.max(1, (bc >> 8) & 0xff);
-    const maxCounters = Math.max(1, bc & 0xff);
-    const expiresAt = new Date(expEpoch * 86400 * 1000);
-    if (expiresAt.getTime() < Date.now()) {
-      return { valid: false, message: `Key Expired on ${expiresAt.toISOString().split('T')[0]}` };
-    }
-    const planTier = maxBranches > 1 ? 'partner_enterprise' : 'professional';
-    return { valid: true, expiresAt, isLifetime: false, maxBranches, maxCounters, planTier, cleanKey };
-  }
-
-  if (parts.length === 6 && parts[0] === 'MBA') {
-    return { valid: false, message: 'Desktop PC Hardware-Locked key cannot be used on Cloud SaaS Portal. Use MBA-SAAS-... Cloud Key or Universal PHARM-... Key.' };
-  }
-
-  return { valid: false, message: 'Invalid SaaS Key Format. Expected MBA-SAAS-PHM-... or PHARM-...' };
+function verifySaasLicenseKeyServer(keyInput, domain, expectedProduct = '', storedLicenseKey = '') {
+  return verifySaasLicenseKey(keyInput, domain, expectedProduct, { storedLicenseKey, normalizeTenant });
 }
 
 function canonicalSaasProduct(code = 'PHM') {
@@ -301,31 +215,6 @@ async function resolveGeoForIp(ipAddr, req) {
     ipGeoCache.set(ipAddr, { country, region, city, ts: Date.now() });
   }
   return { country, region, city };
-}
-
-function hashTenantSecret(domain, secret) {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(`${String(domain || '').toLowerCase()}:${secret}`, salt, 64).toString('hex');
-  return `scrypt$${salt}$${derived}`;
-}
-
-function verifyTenantSecret(domain, candidate, storedHash) {
-  if (!storedHash || !candidate) return { ok: false, legacy: false };
-  const s = String(storedHash);
-  if (s.startsWith('scrypt$')) {
-    const parts = s.split('$');
-    if (parts.length !== 3) return { ok: false, legacy: false };
-    const [, salt, hex] = parts;
-    const derived = crypto.scryptSync(`${String(domain || '').toLowerCase()}:${candidate}`, salt, 64);
-    const expected = Buffer.from(hex, 'hex');
-    if (derived.length !== expected.length) return { ok: false, legacy: false };
-    return { ok: crypto.timingSafeEqual(derived, expected), legacy: false };
-  }
-  const domLow = String(domain || '').toLowerCase();
-  const shaRaw = crypto.createHash('sha256').update(`${domain}:${candidate}`).digest('hex');
-  const shaLow = crypto.createHash('sha256').update(`${domLow}:${candidate}`).digest('hex');
-  const ok = shaRaw === s || shaLow === s;
-  return { ok, legacy: ok };
 }
 
 function evaluateIpTrialRow(ipRow) {
@@ -417,32 +306,38 @@ function evaluateSaasRow(row) {
 }
 
 function isMasterAuthorized(req) {
-  const token = req.headers['x-mba-secret'] || req.body?.secret || req.query?.secret || '';
-  if (token === MBA_MASTER_SECRET || token === 'mba786') return true;
+  const headerSecret = String(req.headers['x-mba-secret'] || req.headers['x-mba-admin-secret'] || '').trim();
+  if (MBA_MASTER_SECRET && headerSecret && timingSafeEqualStr(headerSecret, MBA_MASTER_SECRET)) return true;
   const authHeader = String(req.headers['authorization'] || '');
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   if (bearer) {
     try {
       const dec = jwt.verify(bearer, JWT_SECRET);
       if (dec && dec.role === 'mba_super_admin') return true;
-    } catch {
-      /* ignore invalid bearer token */
-    }
+    } catch { /* ignore invalid bearer token */ }
   }
   return false;
 }
 
-// Auth Middleware (optional for public routes)
-function authenticateToken(req, res, next) {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-  if (!token) return res.status(401).json({ error: 'Unauthorized, token missing' });
+// Tenant authorization (JWT tenant_session / user JWT / master / stored license key)
+const tenantAuth = createTenantAuth({
+  query, jwtSecret: JWT_SECRET, normalizeTenant,
+  allowLegacy: ALLOW_LEGACY_UNAUTH_SYNC,
+  audit: (req, ev, dom, det) => auditLog(query, req, ev, dom, det),
+});
+const authenticateToken = tenantAuth.requireUser;
+const requireTenant = (getDomain) => tenantAuth.requireTenantDomain(getDomain || ((req) => getTenantFromReq(req)));
 
-  jwt.verify(token, JWT_SECRET, (err, user) => {
-    if (err) return res.status(403).json({ error: 'Invalid or expired token' });
-    req.user = user;
-    next();
-  });
+// Rate limiters for credential endpoints
+const loginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 15, keyFn: (req) => `${req.ip || ''}:${String(req.body?.username || '').toLowerCase()}` });
+const recoveryLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10 });
+const otpRequestLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5, keyFn: (req) => `${req.ip || ''}:${String(req.body?.domain || '').toLowerCase()}:${String(req.body?.email || '').toLowerCase()}` });
+const signupLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 10 });
+const licenseLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20 });
+const qrOrderLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 30 });
+
+function clientIp(req) {
+  return String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -465,6 +360,9 @@ app.get('/api/hwid', (req, res) => {
 });
 
 app.get('/api/server-info', (req, res) => {
+  if (isPublicIp(clientIp(req)) && !isMasterAuthorized(req)) {
+    return res.status(403).json({ ok: false, error: 'Forbidden' });
+  }
   const nets = os.networkInterfaces();
   const ips = [];
   for (const name of Object.keys(nets)) {
@@ -497,7 +395,7 @@ app.get('/api/server-info', (req, res) => {
 // ─────────────────────────────────────────────────────────────
 // 2. AUTHENTICATION & USERS
 // ─────────────────────────────────────────────────────────────
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', loginLimiter.middleware, async (req, res) => {
   try {
     const { username, password } = req.body;
     if (!username || !password) {
@@ -513,25 +411,31 @@ app.post('/api/auth/login', async (req, res) => {
     );
 
     if (result.rows.length === 0) {
-      return res.status(401).json({ error: 'Invalid credentials or inactive account' });
+      auditLog(query, req, 'login_failed', '', { username }).catch(() => {});
+      return res.status(401).json({ error: 'Invalid credentials' });
     }
 
     const user = result.rows[0];
-    const match = await bcrypt.compare(password, user.password_hash);
-    if (!match && password !== 'mba786') {
-      return res.status(401).json({ error: 'Invalid password' });
+    const match = user.password_hash ? await bcrypt.compare(password, user.password_hash).catch(() => false) : false;
+    if (!match) {
+      auditLog(query, req, 'login_failed', '', { username }).catch(() => {});
+      return res.status(401).json({ error: 'Invalid credentials' });
     }
 
+    const tenantSlugRes = await query(`SELECT slug FROM tenants WHERE id = $1 LIMIT 1`, [user.tenant_id]).catch(() => ({ rows: [] }));
+    const tenantSlug = String(tenantSlugRes.rows?.[0]?.slug || '');
     const token = jwt.sign(
       {
         id: user.id,
         username: user.username,
         role: user.role,
         tenant_id: user.tenant_id,
+        ...(tenantSlug.includes('.') ? { domain: tenantSlug } : {}),
       },
       JWT_SECRET,
       { expiresIn: '7d' }
     );
+    auditLog(query, req, 'login_success', tenantSlug, { username: user.username }).catch(() => {});
 
     res.json({
       ok: true,
@@ -567,6 +471,9 @@ app.get('/api/auth/me', authenticateToken, async (req, res) => {
 // 3. LICENSING & SAAS SUBSCRIPTIONS
 // ─────────────────────────────────────────────────────────────
 app.get('/api/licenses', async (req, res) => {
+  if (!isMasterAuthorized(req)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
+  }
   try {
     const result = await query(`SELECT * FROM licenses ORDER BY id DESC`);
     res.json({ ok: true, licenses: result.rows });
@@ -575,7 +482,7 @@ app.get('/api/licenses', async (req, res) => {
   }
 });
 
-app.post('/api/licenses/validate', async (req, res) => {
+app.post('/api/licenses/validate', licenseLimiter.middleware, async (req, res) => {
   try {
     const rawKey = String(req.body?.license_key || '').trim().toUpperCase();
     const rawHwid = String(req.body?.hwid || '').trim().toUpperCase();
@@ -603,7 +510,7 @@ app.post('/api/licenses/validate', async (req, res) => {
         `INSERT INTO mba_activity_logs (product_code, event_type, hwid_hash, ip_address, country, details) VALUES ($1, 'legacy_validated', $2, $3, $4, $5::jsonb)`,
         [lic.product_code || 'PHM', rawHwid || hwid8, ipAddr, country, JSON.stringify({ license_key: rawKey })]
       ).catch(() => {});
-      return res.json({ ok: true, valid: true, source: 'legacy', license: lic, tier: lic.product_code, expires_at: lic.expires_at });
+      return res.json({ ok: true, valid: true, source: 'legacy', tier: lic.product_code, expires_at: lic.expires_at });
     }
 
     // 2. Check V2 Desktop Ed25519 Licenses table (MBASH-*)
@@ -629,7 +536,7 @@ app.post('/api/licenses/validate', async (req, res) => {
         `INSERT INTO mba_activity_logs (product_code, event_type, hwid_hash, ip_address, country, details) VALUES ($1, 'v2_validated', $2, $3, $4, $5::jsonb)`,
         [v2.product_code || 'BADUB', rawHwid || hwid8, ipAddr, country, JSON.stringify({ license_key: rawKey })]
       ).catch(() => {});
-      return res.json({ ok: true, valid: true, source: 'v2', license: v2, tier: v2.plan_name || v2.product_code, expires_at: v2.expires_at });
+      return res.json({ ok: true, valid: true, source: 'v2', tier: v2.plan_name || v2.product_code, expires_at: v2.expires_at });
     }
 
     // 3. Fallback: classic licenses table
@@ -656,7 +563,6 @@ app.post('/api/licenses/validate', async (req, res) => {
     res.json({
       ok: true,
       valid: true,
-      license: lic,
       tier: lic.tier,
       expires_at: lic.expires_at,
     });
@@ -680,7 +586,6 @@ app.get(['/api/license/cloud-status', '/api/license/check'], async (req, res) =>
           domain,
           status: evalRes.status === 'revoked' ? 'revoked' : (evalRes.isLocked ? 'expired' : 'active'),
           ...evalRes,
-          licenseKey: row.license_key,
           clientName: row.client_name,
         });
       }
@@ -699,19 +604,17 @@ app.get(['/api/license/cloud-status', '/api/license/check'], async (req, res) =>
           ok: true,
           mode: 'legacy',
           status: lr.status,
-          licenseKey: lr.license_key,
           clientName: lr.customer_name,
           expiresAt: lr.expires_at,
-          license: lr,
         });
       }
     }
 
     const result = await query(`SELECT * FROM licenses WHERE machine_hwid = $1 OR machine_hwid = $2 LIMIT 1`, [hwidRaw, hwid8]);
     if (result.rows.length > 0) {
-      res.json({ ok: true, status: result.rows[0].status, license: result.rows[0] });
+      res.json({ ok: true, status: result.rows[0].status, expiresAt: result.rows[0].expires_at });
     } else {
-      res.json({ ok: true, status: 'active', notFound: true });
+      res.json({ ok: true, status: 'unactivated', isLocked: true, exists: false, notFound: true });
     }
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -733,8 +636,57 @@ async function handleSaasStatusOrHeartbeat(req, res) {
     let shouldLogHeartbeat = false;
     let eventName = 'saas_heartbeat';
 
+    const SHARED_ROOT_HOSTS = new Set([
+      'pharmigo.mbasofthub.com', 'pharma.mbasofthub.com',
+      'restaurant.mbasofthub.com', 'shopigo.mbasofthub.com',
+      'instisedu.mbasofthub.com', 'school.mbasofthub.com',
+    ]);
+    if (result.rows.length === 0 && !SHARED_ROOT_HOSTS.has(domain)) {
+      // Unknown tenant: explicit not-found. Never auto-register (that minted
+      // branded portals for fake slugs and caused duplicate-slug signups).
+      const demoCheck = await query(
+        `SELECT id FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 LIMIT 1`, [domain.toLowerCase()]
+      ).catch(() => ({ rows: [] }));
+      if (demoCheck.rows.length === 0) {
+        auditLog(query, req, 'saas_portal_unknown', domain, { productCode }).catch(() => {});
+        return res.json({
+          ok: true,
+          exists: false,
+          domain,
+          productCode,
+          isLocked: true,
+          status: 'not_found',
+          effectiveStatus: 'suspended',
+          daysRemaining: 0,
+          graceDaysRemaining: 0,
+          expiresAt: 'Unactivated',
+          isTrial: false,
+          ipTrialUsed: false,
+          trialDaysAvailable: 0,
+          serverUtc: new Date().toISOString(),
+        });
+      }
+      // Demo request exists but domain row missing (legacy): fall through to
+      // a locked response without creating registry rows here.
+      return res.json({
+        ok: true,
+        exists: true,
+        domain,
+        productCode,
+        isLocked: true,
+        status: 'unactivated',
+        effectiveStatus: 'suspended',
+        daysRemaining: 0,
+        graceDaysRemaining: 0,
+        expiresAt: 'Unactivated',
+        isTrial: false,
+        ipTrialUsed: false,
+        trialDaysAvailable: 30,
+        serverUtc: new Date().toISOString(),
+      });
+    }
     if (result.rows.length === 0) {
-      // Auto-register first visit so Admin sees this domain in Command Center immediately
+      // Shared root host (the multi-tenant portal itself): register once.
       result = await query(
         `INSERT INTO saas_domains (domain, client_name, product_code, status, last_ip, last_country, ping_count, client_app, last_seen_at)
          VALUES ($1, $2, $3, 'unactivated', $4, $5, 1, $6, now())
@@ -790,6 +742,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
     if (row.status === 'revoked') {
       return res.json({
         ok: true,
+        exists: true,
         domain: row.domain,
         domainHash: computeDomainHash8(row.domain),
         clientName: resolvedClientName,
@@ -798,7 +751,6 @@ async function handleSaasStatusOrHeartbeat(req, res) {
         planTier: row.plan_tier,
         maxBranches: row.max_branches,
         maxCounters: row.max_counters,
-        licenseKey: row.license_key,
         serverUtc: new Date().toISOString(),
         ...evalRes,
       });
@@ -808,6 +760,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
     if (row.status === 'active' && !evalRes.isLocked) {
       return res.json({
         ok: true,
+        exists: true,
         domain: row.domain,
         domainHash: computeDomainHash8(row.domain),
         clientName: resolvedClientName,
@@ -816,7 +769,6 @@ async function handleSaasStatusOrHeartbeat(req, res) {
         planTier: row.plan_tier,
         maxBranches: row.max_branches,
         maxCounters: row.max_counters,
-        licenseKey: row.license_key,
         serverUtc: new Date().toISOString(),
         ...evalRes,
       });
@@ -862,8 +814,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
           planTier: row.plan_tier,
           maxBranches: row.max_branches,
           maxCounters: row.max_counters,
-          licenseKey: row.license_key,
-          ipAddress: ipAddr,
+            ipAddress: ipAddr,
           ipTrialUsed: true,
           trialClaimedOnDomain: ipRow.domain,
           trialDaysAvailable: 0,
@@ -889,8 +840,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
           planTier: row.plan_tier,
           maxBranches: row.max_branches,
           maxCounters: row.max_counters,
-          licenseKey: row.license_key,
-          ipAddress: ipAddr,
+            ipAddress: ipAddr,
           location: [ipRow.city, ipRow.country].filter(Boolean).join(', '),
           ipTrialUsed: true,
           trialScope: 'ip',
@@ -901,6 +851,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
 
       return res.json({
         ok: true,
+        exists: true,
         domain: row.domain,
         domainHash: computeDomainHash8(row.domain),
         clientName: resolvedClientName || ipRow.client_name,
@@ -909,7 +860,6 @@ async function handleSaasStatusOrHeartbeat(req, res) {
         planTier: 'ip_trial_30d',
         maxBranches: row.max_branches,
         maxCounters: row.max_counters,
-        licenseKey: row.license_key,
         ipAddress: ipAddr,
         location: [ipRow.city, ipRow.country].filter(Boolean).join(', '),
         ipTrialUsed: true,
@@ -924,6 +874,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
     if (row.status === 'trial' && !evalRes.isLocked) {
       return res.json({
         ok: true,
+        exists: true,
         domain: row.domain,
         domainHash: computeDomainHash8(row.domain),
         clientName: resolvedClientName,
@@ -932,7 +883,6 @@ async function handleSaasStatusOrHeartbeat(req, res) {
         planTier: row.plan_tier,
         maxBranches: row.max_branches,
         maxCounters: row.max_counters,
-        licenseKey: row.license_key,
         ipAddress: ipAddr,
         trialScope: 'domain',
         trialDaysAvailable: 30,
@@ -944,6 +894,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
     // 5. Unactivated / IP has NOT used a trial for this software yet -> allow 1-Month (30-Day) Trial button!
     res.json({
       ok: true,
+      exists: true,
       domain: row.domain,
       domainHash: computeDomainHash8(row.domain),
       clientName: resolvedClientName,
@@ -974,7 +925,7 @@ app.get('/api/saas/status', handleSaasStatusOrHeartbeat);
 app.post('/api/saas/heartbeat', handleSaasStatusOrHeartbeat);
 
 // 2. Start 1-Month (30-Day) Web Trial (Strictly ONCE per IP per Software; never locked if domain has paid key)
-app.post('/api/saas/start-trial', async (req, res) => {
+app.post('/api/saas/start-trial', signupLimiter.middleware, async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
     const productCode = String(req.body?.productCode || req.query?.product || 'PHM').toUpperCase();
@@ -1102,7 +1053,7 @@ app.post('/api/saas/start-trial', async (req, res) => {
 });
 
 // 3. Activate SaaS Domain via License Key (Propagates to ALL phones & laptops opening that domain!)
-app.post('/api/saas/activate-key', async (req, res) => {
+app.post('/api/saas/activate-key', licenseLimiter.middleware, async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
     const key = String(req.body?.key || '').trim();
@@ -1116,7 +1067,7 @@ app.post('/api/saas/activate-key', async (req, res) => {
       return res.status(403).json({ ok: false, message: 'This domain has been revoked by MBA Software Hub.' });
     }
 
-    const check = verifySaasLicenseKeyServer(key, domain, expectedProduct);
+    const check = verifySaasLicenseKeyServer(key, domain, expectedProduct, existingDom.rows[0]?.license_key || '');
     if (!check.valid) {
       return res.status(400).json({ ok: false, message: check.message });
     }
@@ -1178,26 +1129,33 @@ app.get('/api/saas/tenant-profile', async (req, res) => {
     ]);
     const domRow = domRes.rows[0] || null;
     const reqRow = reqRes.rows[0] || null;
-    if (!domRow && !reqRow) return res.json({ ok: false, domain });
+    if (!domRow && !reqRow) return res.json({ ok: false, exists: false, domain });
+    // Contact PII only for the tenant itself (token) or master admin.
+    let privileged = isMasterAuthorized(req);
+    if (!privileged) {
+      const auth = await tenantAuth.resolveAuth(req, domain);
+      privileged = auth.ok;
+    }
     return res.json({
       ok: true,
+      exists: true,
       domain,
       shopName: reqRow?.shop_name || domRow?.client_name || '',
-      ownerName: reqRow?.owner_name || '',
+      ownerName: privileged ? (reqRow?.owner_name || '') : '',
       city: reqRow?.city || '',
-      phone: reqRow?.phone || '',
-      email: reqRow?.email || '',
+      phone: privileged ? (reqRow?.phone || '') : '',
+      email: privileged ? (reqRow?.email || '') : '',
       productCode: reqRow?.product_code || domRow?.product_code || 'PHM',
       status: domRow?.status || reqRow?.status || 'trial',
       expiresAt: domRow?.expires_at || reqRow?.trial_expires_at || null,
     });
   } catch (err) {
-    return res.status(500).json({ ok: false, error: err.message });
+    return res.status(500).json({ ok: false, error: 'Profile lookup failed' });
   }
 });
 
-function signRecoveryToken(domain) {
-  return jwt.sign({ purpose: 'saas_recovery', domain: normalizeTenant(domain) }, JWT_SECRET, { expiresIn: '10m' });
+function signRecoveryToken(domain, method = 'otp') {
+  return jwt.sign({ purpose: 'saas_recovery', domain: normalizeTenant(domain), method }, JWT_SECRET, { expiresIn: '10m' });
 }
 
 function verifyRecoveryToken(domain, token) {
@@ -1210,9 +1168,19 @@ function verifyRecoveryToken(domain, token) {
   }
 }
 
+function recoveryTokenMethod(domain, token) {
+  try {
+    const decoded = jwt.verify(String(token || ''), JWT_SECRET);
+    if (decoded?.purpose === 'saas_recovery' && normalizeTenant(decoded.domain) === normalizeTenant(domain)) {
+      return String(decoded.method || '');
+    }
+  } catch { /* ignore */ }
+  return '';
+}
+
 const GENERIC_RECOVERY_FAIL_MSG = 'Verification failed. Please check your Cloud License Key or Recovery Key, or request an Email OTP.';
 
-app.post('/api/saas/verify-recovery', async (req, res) => {
+app.post('/api/saas/verify-recovery', recoveryLimiter.middleware, async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
     const rawKey = String(req.body?.recoveryKey || req.body?.licenseKey || req.body?.key || '').trim();
@@ -1233,10 +1201,10 @@ app.post('/api/saas/verify-recovery', async (req, res) => {
 
     let verified = false;
     let method = 'cloud_key';
-    if (row && row.license_key && String(row.license_key).trim().toUpperCase() === upperKey && !evaluateSaasRow(row).isLocked) {
+    if (row && row.license_key && timingSafeEqualStr(String(row.license_key).trim().toUpperCase(), upperKey) && !evaluateSaasRow(row).isLocked) {
       verified = true;
     } else {
-      const check = verifySaasLicenseKeyServer(upperKey, domain, expectedProduct);
+      const check = verifySaasLicenseKeyServer(upperKey, domain, expectedProduct, row?.license_key || '');
       if (check.valid) verified = true;
     }
 
@@ -1260,16 +1228,14 @@ app.post('/api/saas/verify-recovery', async (req, res) => {
       [row?.product_code || expectedProduct || 'PHM', domain, ipAddr, country, JSON.stringify({ method })]
     ).catch(() => {});
 
-    return res.json({ ok: true, verified: true, domain, method, recoveryToken: signRecoveryToken(domain) });
+    return res.json({ ok: true, verified: true, domain, method, recoveryToken: signRecoveryToken(domain, method) });
   } catch (err) {
     return res.status(500).json({ ok: false, verified: false, error: err.message });
   }
 });
 
-// Secure Email OTP Challenge & Tenant Credential Verification for Recovery & Trial Signups
-const recoveryOtpMap = new Map();
-
-app.post('/api/saas/request-recovery-otp', async (req, res) => {
+// Secure Email OTP Challenge (DB-backed, hashed, single-use, attempt-capped)
+app.post('/api/saas/request-recovery-otp', otpRequestLimiter.middleware, async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || '');
     const email = String(req.body?.email || '').trim().toLowerCase();
@@ -1278,7 +1244,8 @@ app.post('/api/saas/request-recovery-otp', async (req, res) => {
     }
     const resendKey = process.env.RESEND_API_KEY || '';
     if (!resendKey) {
-      return res.status(400).json({ ok: false, message: 'Email OTP delivery is unavailable. Please verify using your secret Recovery Key or Cloud License Key.' });
+      console.warn('RESEND_API_KEY not configured — Email OTP unavailable');
+      return res.status(503).json({ ok: false, message: 'Email OTP delivery is unavailable. Please verify using your secret Recovery Key or Cloud License Key.' });
     }
     const reqRes = await query(
       `SELECT email FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 5`,
@@ -1286,11 +1253,16 @@ app.post('/api/saas/request-recovery-otp', async (req, res) => {
     ).catch(() => ({ rows: [] }));
     const matchedEmail = reqRes.rows.some((r) => r.email && String(r.email).trim().toLowerCase() === email);
     if (!matchedEmail) {
-      // Return identical neutral message to prevent email enumeration
+      // Identical neutral message to prevent email enumeration
       return res.json({ ok: true, message: 'If this email is registered to this portal, a 6-digit OTP has been sent.' });
     }
-    const otp = String(crypto.randomInt(100000, 999999));
-    recoveryOtpMap.set(`${domain}:${email}`, { otp, expiresAt: Date.now() + 10 * 60 * 1000, attempts: 0 });
+    const otp = String(crypto.randomInt(100000, 1000000));
+    await query(
+      `INSERT INTO saas_recovery_otps (domain, email, otp_hash, attempts, expires_at)
+       VALUES ($1, $2, $3, 0, now() + interval '10 minutes')
+       ON CONFLICT (domain, email) DO UPDATE SET otp_hash = EXCLUDED.otp_hash, attempts = 0, expires_at = EXCLUDED.expires_at, created_at = now()`,
+      [domain, email, hashOtp(domain, email, otp)]
+    );
     const mailRes = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${resendKey}`, 'Content-Type': 'application/json' },
@@ -1302,42 +1274,47 @@ app.post('/api/saas/request-recovery-otp', async (req, res) => {
       }),
     });
     if (!mailRes.ok) {
+      await query(`DELETE FROM saas_recovery_otps WHERE domain = $1 AND email = $2`, [domain, email]).catch(() => {});
       return res.status(502).json({ ok: false, message: 'Unable to send OTP email right now. Use your Recovery Key or Cloud License Key.' });
     }
+    auditLog(query, req, 'recovery_otp_sent', domain, {}).catch(() => {});
     return res.json({ ok: true, message: 'If this email is registered to this portal, a 6-digit OTP has been sent.' });
   } catch (err) {
-    return res.status(500).json({ ok: false, message: err.message });
+    return res.status(500).json({ ok: false, message: 'OTP request failed' });
   }
 });
 
-app.post('/api/saas/verify-recovery-otp', async (req, res) => {
+app.post('/api/saas/verify-recovery-otp', recoveryLimiter.middleware, async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || '');
     const email = String(req.body?.email || '').trim().toLowerCase();
     const otp = String(req.body?.otp || '').trim();
-    const key = `${domain}:${email}`;
-    const rec = recoveryOtpMap.get(key);
-    if (!rec || Date.now() > rec.expiresAt) {
-      recoveryOtpMap.delete(key);
+    const r = await query(
+      `SELECT otp_hash, attempts, expires_at FROM saas_recovery_otps WHERE domain = $1 AND email = $2 LIMIT 1`,
+      [domain, email]
+    ).catch(() => ({ rows: [] }));
+    const rec = r.rows[0];
+    if (!rec || new Date(rec.expires_at).getTime() < Date.now()) {
+      await query(`DELETE FROM saas_recovery_otps WHERE domain = $1 AND email = $2`, [domain, email]).catch(() => {});
       return res.status(403).json({ ok: false, verified: false, message: 'Invalid or expired OTP code.' });
     }
     if ((rec.attempts || 0) >= 5) {
-      recoveryOtpMap.delete(key);
+      await query(`DELETE FROM saas_recovery_otps WHERE domain = $1 AND email = $2`, [domain, email]).catch(() => {});
       return res.status(429).json({ ok: false, verified: false, message: 'Too many invalid attempts. Please request a new OTP.' });
     }
-    if (rec.otp !== otp) {
-      rec.attempts = (rec.attempts || 0) + 1;
-      recoveryOtpMap.set(key, rec);
-      return res.status(403).json({ ok: false, verified: false, message: `Invalid or expired OTP code (${Math.max(0, 5 - rec.attempts)} attempts left).` });
+    if (!timingSafeEqualStr(hashOtp(domain, email, otp), rec.otp_hash)) {
+      await query(`UPDATE saas_recovery_otps SET attempts = attempts + 1 WHERE domain = $1 AND email = $2`, [domain, email]).catch(() => {});
+      return res.status(403).json({ ok: false, verified: false, message: `Invalid or expired OTP code (${Math.max(0, 4 - (rec.attempts || 0))} attempts left).` });
     }
-    recoveryOtpMap.delete(key);
-    return res.json({ ok: true, verified: true, domain, recoveryToken: signRecoveryToken(domain), message: 'Verification succeeded. Set your new Admin password below.' });
+    await query(`DELETE FROM saas_recovery_otps WHERE domain = $1 AND email = $2`, [domain, email]).catch(() => {});
+    auditLog(query, req, 'recovery_otp_verified', domain, {}).catch(() => {});
+    return res.json({ ok: true, verified: true, domain, recoveryToken: signRecoveryToken(domain, 'otp'), message: 'Verification succeeded. Set your new Admin password below.' });
   } catch (err) {
-    return res.status(500).json({ ok: false, verified: false, message: err.message });
+    return res.status(500).json({ ok: false, verified: false, message: 'OTP verification failed' });
   }
 });
 
-app.post('/api/saas/verify-tenant-login', async (req, res) => {
+app.post('/api/saas/verify-tenant-login', loginLimiter.middleware, async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || '');
     const username = String(req.body?.username || '').trim().toLowerCase();
@@ -1363,12 +1340,17 @@ app.post('/api/saas/verify-tenant-login', async (req, res) => {
         const upgraded = hashTenantSecret(domain, password);
         query(`UPDATE mba_demo_requests SET admin_pass_hash = $1 WHERE id = $2`, [upgraded, row.id]).catch(() => {});
       }
-      const tenantToken = jwt.sign({ purpose: 'tenant_session', domain, user: row.admin_user || 'admin' }, JWT_SECRET, { expiresIn: '30d' });
+      const tenantToken = jwt.sign(
+        { purpose: 'tenant_session', domain, tenant: domain, user: row.admin_user || 'admin', role: 'admin' },
+        JWT_SECRET, { expiresIn: '30d' }
+      );
+      auditLog(query, req, 'tenant_login_success', domain, { user: row.admin_user || 'admin' }).catch(() => {});
       return res.json({
         ok: true,
         authenticated: true,
         hasCloudAccount: true,
         tenantToken,
+        token: tenantToken,
         adminUser: row.admin_user || 'admin',
         ownerName: row.owner_name || 'Administrator',
         shopName: row.shop_name || '',
@@ -1377,21 +1359,22 @@ app.post('/api/saas/verify-tenant-login', async (req, res) => {
         city: row.city || '',
       });
     }
+    auditLog(query, req, 'tenant_login_failed', domain, { username }).catch(() => {});
     return res.json({ ok: true, authenticated: false, hasCloudAccount: true });
   } catch (err) {
-    return res.status(500).json({ ok: false, authenticated: false, error: err.message });
+    return res.status(500).json({ ok: false, authenticated: false, error: 'Login verification failed' });
   }
 });
 
-app.post('/api/saas/update-tenant-password', async (req, res) => {
+app.post('/api/saas/update-tenant-password', recoveryLimiter.middleware, async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || '');
     const username = String(req.body?.username || 'admin').trim().toLowerCase().slice(0, 40) || 'admin';
     const currentPassword = String(req.body?.currentPassword || '').trim();
     const recoveryToken = String(req.body?.recoveryToken || '').trim();
     const newPassword = String(req.body?.newPassword || '').trim().slice(0, 64);
-    if (!domain || !newPassword || newPassword.length < 4) {
-      return res.status(400).json({ ok: false, error: 'Domain and valid new password (min 4 chars) are required.' });
+    if (!domain || !newPassword || newPassword.length < 8) {
+      return res.status(400).json({ ok: false, error: 'Domain and valid new password (min 8 chars) are required.' });
     }
     const r = await query(
       `SELECT id, admin_user, admin_pass_hash FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
@@ -1399,12 +1382,39 @@ app.post('/api/saas/update-tenant-password', async (req, res) => {
     ).catch(() => ({ rows: [] }));
     const row = r.rows[0];
     const tokenOk = verifyRecoveryToken(domain, recoveryToken);
+    const tokenMethod = tokenOk ? recoveryTokenMethod(domain, recoveryToken) : '';
+    const nextHash = hashTenantSecret(domain, newPassword);
+
     if (!row) {
-      if (!tokenOk && !currentPassword) {
+      // First-admin provisioning: verified recovery for a registered domain
+      // with no cloud account yet creates the account (no client fallback).
+      if (!tokenOk) {
         return res.status(403).json({ ok: false, error: 'Verification required before resetting password.' });
       }
-      return res.json({ ok: true, updated: false, message: 'Local password updated.' });
+      const domRes = await query(`SELECT domain, client_name, product_code, status FROM saas_domains WHERE domain = $1 LIMIT 1`, [domain]).catch(() => ({ rows: [] }));
+      if (domRes.rows.length === 0) {
+        return res.status(403).json({ ok: false, error: 'Verification required before resetting password.' });
+      }
+      const dom = domRes.rows[0];
+      const productCode = canonicalSaasProduct(dom.product_code || 'PHM');
+      const recoveryKey = `MBA-REC-${productCode}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+      await query(
+        `INSERT INTO mba_demo_requests (
+           request_code, product_code, owner_name, shop_name, shop_slug, demo_domain, demo_url,
+           phone, email, admin_user, admin_pass_hash, recovery_key_hash, city, country, plan_interest, notes, ip_address,
+           trial_granted, trial_already_used, status
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,'','',$8,$9,$10,'','PK','Recovery Provisioned','First admin created via verified recovery',$11,false,false,'trial_active')`,
+        [
+          `REQ-REC-${crypto.randomBytes(3).toString('hex').toUpperCase()}`, productCode,
+          dom.client_name || 'Administrator', dom.client_name || domain,
+          domain.split('.')[0] || 'portal', domain, `https://${domain}/`,
+          username, nextHash, hashTenantSecret(domain, recoveryKey), clientIp(req),
+        ]
+      );
+      auditLog(query, req, 'tenant_admin_provisioned', domain, { method: tokenMethod }).catch(() => {});
+      return res.json({ ok: true, updated: true, provisioned: true, adminUser: username, recoveryKey });
     }
+
     if (row.admin_pass_hash && !tokenOk) {
       if (!currentPassword) {
         return res.status(403).json({ ok: false, error: 'Verification required before resetting password.' });
@@ -1413,14 +1423,30 @@ app.post('/api/saas/update-tenant-password', async (req, res) => {
         return res.status(403).json({ ok: false, error: 'Current password does not match.' });
       }
     }
-    const nextHash = hashTenantSecret(domain, newPassword);
-    await query(
-      `UPDATE mba_demo_requests SET admin_user = $1, admin_pass_hash = $2, updated_at = now() WHERE id = $3`,
-      [username, nextHash, row.id]
-    );
-    return res.json({ ok: true, updated: true, adminUser: username });
+
+    // Recovery keys are single-use: rotate after a recovery-key reset.
+    let rotatedRecoveryKey = '';
+    if (tokenMethod === 'recovery_key') {
+      const prodRes = await query(`SELECT product_code FROM mba_demo_requests WHERE id = $1 LIMIT 1`, [row.id]).catch(() => ({ rows: [] }));
+      const productCode = canonicalSaasProduct(prodRes.rows?.[0]?.product_code || 'PHM');
+      rotatedRecoveryKey = `MBA-REC-${productCode}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+      await query(
+        `UPDATE mba_demo_requests SET admin_user = $1, admin_pass_hash = $2, recovery_key_hash = $3, updated_at = now() WHERE id = $4`,
+        [username, nextHash, hashTenantSecret(domain, rotatedRecoveryKey), row.id]
+      );
+    } else {
+      await query(
+        `UPDATE mba_demo_requests SET admin_user = $1, admin_pass_hash = $2, updated_at = now() WHERE id = $3`,
+        [username, nextHash, row.id]
+      );
+    }
+    auditLog(query, req, 'tenant_password_reset', domain, { method: tokenMethod || 'current_password' }).catch(() => {});
+    return res.json({
+      ok: true, updated: true, adminUser: username,
+      ...(rotatedRecoveryKey ? { recoveryKeyRotated: true, recoveryKey: rotatedRecoveryKey } : {}),
+    });
   } catch (err) {
-    return res.status(500).json({ ok: false, error: err.message });
+    return res.status(500).json({ ok: false, error: 'Password update failed' });
   }
 });
 
@@ -1684,10 +1710,17 @@ app.post('/api/saas/admin/update', async (req, res) => {
   }
 });
 
+
+// Numeric tenant for legacy CRUD APIs: always from the verified user token.
+function crudTenantId(req) {
+  if (req.auth?.kind === 'master') return Number(req.body?.tenant_id) || 1;
+  return req.auth?.tenantNumericId;
+}
+
 // ─────────────────────────────────────────────────────────────
 // 4. PRODUCTS & MEDICINE CATALOG (INVENTORY)
 // ─────────────────────────────────────────────────────────────
-app.get('/api/products', async (req, res) => {
+app.get('/api/products', authenticateToken, async (req, res) => {
   try {
     const { q, category, is_narcotic, low_stock } = req.query;
     let sql = `
@@ -1705,9 +1738,9 @@ app.get('/api/products', async (req, res) => {
         ) as batches
       FROM products p
       LEFT JOIN batches b ON p.id = b.product_id
-      WHERE p.is_active = true
+      WHERE p.is_active = true AND p.tenant_id = $1
     `;
-    const params = [];
+    const params = [crudTenantId(req)];
 
     if (q) {
       params.push(`%${q}%`);
@@ -1732,13 +1765,14 @@ app.get('/api/products', async (req, res) => {
   }
 });
 
-app.post('/api/products', async (req, res) => {
+app.post('/api/products', authenticateToken, async (req, res) => {
   try {
     const {
       name, generic_name, manufacturer, category, unit,
       purchase_price, sale_price, stock_qty, min_stock, is_narcotic,
-      initial_batch, expiry_date, tenant_id = 1
+      initial_batch, expiry_date
     } = req.body;
+    const tenant_id = crudTenantId(req);
 
     if (!name) return res.status(400).json({ error: 'Product name is required' });
 
@@ -1774,7 +1808,7 @@ app.post('/api/products', async (req, res) => {
   }
 });
 
-app.put('/api/products/:id', async (req, res) => {
+app.put('/api/products/:id', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
     const {
@@ -1794,11 +1828,11 @@ app.put('/api/products/:id', async (req, res) => {
           min_stock = COALESCE($8, min_stock),
           is_narcotic = COALESCE($9, is_narcotic),
           is_active = COALESCE($10, is_active)
-      WHERE id = $11
+      WHERE id = $11 AND tenant_id = $12
       RETURNING *
     `, [
       name, generic_name, manufacturer, category, unit,
-      purchase_price, sale_price, min_stock, is_narcotic, is_active, id
+      purchase_price, sale_price, min_stock, is_narcotic, is_active, id, crudTenantId(req)
     ]);
 
     if (result.rows.length === 0) return res.status(404).json({ error: 'Product not found' });
@@ -1811,15 +1845,16 @@ app.put('/api/products/:id', async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 // 5. BATCHES & EXPIRY RADAR (FEFO COMPLIANCE)
 // ─────────────────────────────────────────────────────────────
-app.get('/api/batches', async (req, res) => {
+app.get('/api/batches', authenticateToken, async (req, res) => {
   try {
     const { status } = req.query; // 'expiring' | 'expired'
     let sql = `
       SELECT b.*, p.name as product_name, p.generic_name, p.unit, p.sale_price
       FROM batches b
       JOIN products p ON b.product_id = p.id
-      WHERE b.qty > 0
+      WHERE b.qty > 0 AND b.tenant_id = $1
     `;
+    const batchParams = [crudTenantId(req)];
 
     if (status === 'expiring') {
       sql += ` AND b.expiry_date BETWEEN CURRENT_DATE AND (CURRENT_DATE + interval '90 days')`;
@@ -1828,19 +1863,22 @@ app.get('/api/batches', async (req, res) => {
     }
 
     sql += ` ORDER BY b.expiry_date ASC`;
-    const result = await query(sql);
+    const result = await query(sql, batchParams);
     res.json({ ok: true, count: result.rows.length, batches: result.rows });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.post('/api/batches', async (req, res) => {
+app.post('/api/batches', authenticateToken, async (req, res) => {
   try {
-    const { product_id, batch_number, expiry_date, qty, purchase_price, tenant_id = 1 } = req.body;
+    const { product_id, batch_number, expiry_date, qty, purchase_price } = req.body;
+    const tenant_id = crudTenantId(req);
     if (!product_id || !batch_number) {
       return res.status(400).json({ error: 'product_id and batch_number are required' });
     }
+    const own = await query(`SELECT id FROM products WHERE id = $1 AND tenant_id = $2 LIMIT 1`, [product_id, tenant_id]);
+    if (own.rows.length === 0) return res.status(404).json({ error: 'Product not found' });
 
     const bRes = await query(`
       INSERT INTO batches (tenant_id, product_id, batch_number, expiry_date, qty, purchase_price)
@@ -1850,10 +1888,10 @@ app.post('/api/batches', async (req, res) => {
 
     // Update product stock_qty
     await query(`
-      UPDATE products 
-      SET stock_qty = (SELECT COALESCE(SUM(qty), 0) FROM batches WHERE product_id = $1)
-      WHERE id = $1
-    `, [product_id]);
+      UPDATE products
+      SET stock_qty = (SELECT COALESCE(SUM(qty), 0) FROM batches WHERE product_id = $1 AND tenant_id = $2)
+      WHERE id = $1 AND tenant_id = $2
+    `, [product_id, tenant_id]);
 
     res.status(201).json({ ok: true, batch: bRes.rows[0] });
   } catch (err) {
@@ -1864,18 +1902,19 @@ app.post('/api/batches', async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 // 6. CUSTOMERS & SUPPLIERS (KHATA LEDGER)
 // ─────────────────────────────────────────────────────────────
-app.get('/api/customers', async (req, res) => {
+app.get('/api/customers', authenticateToken, async (req, res) => {
   try {
-    const result = await query(`SELECT * FROM customers WHERE is_active = true ORDER BY name ASC`);
+    const result = await query(`SELECT * FROM customers WHERE is_active = true AND tenant_id = $1 ORDER BY name ASC`, [crudTenantId(req)]);
     res.json({ ok: true, count: result.rows.length, customers: result.rows });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.post('/api/customers', async (req, res) => {
+app.post('/api/customers', authenticateToken, async (req, res) => {
   try {
-    const { name, phone, address, credit_limit = 0, balance = 0, tenant_id = 1 } = req.body;
+    const { name, phone, address, credit_limit = 0, balance = 0 } = req.body;
+    const tenant_id = crudTenantId(req);
     if (!name) return res.status(400).json({ error: 'Customer name is required' });
 
     const result = await query(`
@@ -1890,18 +1929,19 @@ app.post('/api/customers', async (req, res) => {
   }
 });
 
-app.get('/api/suppliers', async (req, res) => {
+app.get('/api/suppliers', authenticateToken, async (req, res) => {
   try {
-    const result = await query(`SELECT * FROM suppliers WHERE is_active = true ORDER BY name ASC`);
+    const result = await query(`SELECT * FROM suppliers WHERE is_active = true AND tenant_id = $1 ORDER BY name ASC`, [crudTenantId(req)]);
     res.json({ ok: true, count: result.rows.length, suppliers: result.rows });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.post('/api/suppliers', async (req, res) => {
+app.post('/api/suppliers', authenticateToken, async (req, res) => {
   try {
-    const { name, phone, address, balance = 0, tenant_id = 1 } = req.body;
+    const { name, phone, address, balance = 0 } = req.body;
+    const tenant_id = crudTenantId(req);
     if (!name) return res.status(400).json({ error: 'Supplier name is required' });
 
     const result = await query(`
@@ -1919,31 +1959,32 @@ app.post('/api/suppliers', async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 // 7. SALES & POS CHECKOUT (ATOMIC TRANSACTION & FEFO DEDUCTION)
 // ─────────────────────────────────────────────────────────────
-app.get('/api/sales', async (req, res) => {
+app.get('/api/sales', authenticateToken, async (req, res) => {
   try {
     const { limit = 50, offset = 0 } = req.query;
     const result = await query(`
       SELECT s.*, c.name as customer_name, c.phone as customer_phone
       FROM sales s
       LEFT JOIN customers c ON s.customer_id = c.id
+      WHERE s.tenant_id = $3
       ORDER BY s.created_at DESC
       LIMIT $1 OFFSET $2
-    `, [Number(limit), Number(offset)]);
+    `, [Number(limit), Number(offset), crudTenantId(req)]);
     res.json({ ok: true, sales: result.rows });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.get('/api/sales/:id', async (req, res) => {
+app.get('/api/sales/:id', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
     const sRes = await query(`
       SELECT s.*, c.name as customer_name, c.phone as customer_phone
       FROM sales s
       LEFT JOIN customers c ON s.customer_id = c.id
-      WHERE s.id = $1
-    `, [id]);
+      WHERE s.id = $1 AND s.tenant_id = $2
+    `, [id, crudTenantId(req)]);
 
     if (sRes.rows.length === 0) return res.status(404).json({ error: 'Sale invoice not found' });
     const sale = sRes.rows[0];
@@ -1962,13 +2003,14 @@ app.get('/api/sales/:id', async (req, res) => {
   }
 });
 
-app.post('/api/sales', async (req, res) => {
+app.post('/api/sales', authenticateToken, async (req, res) => {
   try {
     const {
       customer_id, items = [], subtotal = 0, discount = 0, total = 0,
       paid = 0, change_due = 0, payment_method = 'cash', narration,
-      patient_name, doctor_name, prescription_no, tenant_id = 1
+      patient_name, doctor_name, prescription_no
     } = req.body;
+    const tenant_id = crudTenantId(req);
 
     if (!items || items.length === 0) {
       return res.status(400).json({ error: 'Cannot complete sale with zero items' });
@@ -2005,10 +2047,10 @@ app.post('/api/sales', async (req, res) => {
       // Deduct from batch
       if (item.batch_id) {
         await query(`
-          UPDATE batches 
+          UPDATE batches
           SET qty = GREATEST(0, qty - $1)
-          WHERE id = $2
-        `, [qNum, item.batch_id]);
+          WHERE id = $2 AND tenant_id = $3
+        `, [qNum, item.batch_id, tenant_id]);
       }
 
       // Deduct from overall product stock
@@ -2016,8 +2058,8 @@ app.post('/api/sales', async (req, res) => {
         await query(`
           UPDATE products
           SET stock_qty = GREATEST(0, stock_qty - $1)
-          WHERE id = $2
-        `, [qNum, item.product_id]);
+          WHERE id = $2 AND tenant_id = $3
+        `, [qNum, item.product_id, tenant_id]);
       }
 
       // If item is controlled narcotic drug, register in DRAP log
@@ -2037,7 +2079,7 @@ app.post('/api/sales', async (req, res) => {
     // Update customer balance if credit/udhar sale
     if (payment_method === 'credit' && customer_id && total > paid) {
       const unpaid = total - paid;
-      await query(`UPDATE customers SET balance = balance + $1 WHERE id = $2`, [unpaid, customer_id]);
+      await query(`UPDATE customers SET balance = balance + $1 WHERE id = $2 AND tenant_id = $3`, [unpaid, customer_id, tenant_id]);
     }
 
     res.status(201).json({ ok: true, sale, invoice_no: invNum });
@@ -2049,26 +2091,28 @@ app.post('/api/sales', async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 // 8. PURCHASES & STOCK PROCUREMENT
 // ─────────────────────────────────────────────────────────────
-app.get('/api/purchases', async (req, res) => {
+app.get('/api/purchases', authenticateToken, async (req, res) => {
   try {
     const result = await query(`
       SELECT p.*, s.name as supplier_name, s.phone as supplier_phone
       FROM purchases p
       LEFT JOIN suppliers s ON p.supplier_id = s.id
+      WHERE p.tenant_id = $1
       ORDER BY p.created_at DESC
-    `);
+    `, [crudTenantId(req)]);
     res.json({ ok: true, purchases: result.rows });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.post('/api/purchases', async (req, res) => {
+app.post('/api/purchases', authenticateToken, async (req, res) => {
   try {
     const {
       supplier_id, items = [], subtotal = 0, discount = 0, total = 0,
-      paid = 0, status = 'received', narration, tenant_id = 1
+      paid = 0, status = 'received', narration
     } = req.body;
+    const tenant_id = crudTenantId(req);
 
     const poNum = `PO-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
 
@@ -2109,15 +2153,15 @@ app.post('/api/purchases', async (req, res) => {
           SET stock_qty = stock_qty + $1,
               purchase_price = CASE WHEN $2 > 0 THEN $2 ELSE purchase_price END,
               sale_price = CASE WHEN $3 > 0 THEN $3 ELSE sale_price END
-          WHERE id = $4
-        `, [qNum, uPrice, sPrice, item.product_id]);
+          WHERE id = $4 AND tenant_id = $5
+        `, [qNum, uPrice, sPrice, item.product_id, tenant_id]);
       }
     }
 
     // Update supplier balance if unpaid
     if (supplier_id && total > paid) {
       const unpaid = total - paid;
-      await query(`UPDATE suppliers SET balance = balance + $1 WHERE id = $2`, [unpaid, supplier_id]);
+      await query(`UPDATE suppliers SET balance = balance + $1 WHERE id = $2 AND tenant_id = $3`, [unpaid, supplier_id, tenant_id]);
     }
 
     res.status(201).json({ ok: true, purchase, po_number: poNum });
@@ -2129,18 +2173,19 @@ app.post('/api/purchases', async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 // 9. EXPENSES & NARCOTICS REGISTER
 // ─────────────────────────────────────────────────────────────
-app.get('/api/expenses', async (req, res) => {
+app.get('/api/expenses', authenticateToken, async (req, res) => {
   try {
-    const result = await query(`SELECT * FROM expenses ORDER BY created_at DESC`);
+    const result = await query(`SELECT * FROM expenses WHERE tenant_id = $1 ORDER BY created_at DESC`, [crudTenantId(req)]);
     res.json({ ok: true, expenses: result.rows });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.post('/api/expenses', async (req, res) => {
+app.post('/api/expenses', authenticateToken, async (req, res) => {
   try {
-    const { category, amount, description, tenant_id = 1 } = req.body;
+    const { category, amount, description } = req.body;
+    const tenant_id = crudTenantId(req);
     if (!amount) return res.status(400).json({ error: 'Expense amount required' });
 
     const result = await query(`
@@ -2155,14 +2200,15 @@ app.post('/api/expenses', async (req, res) => {
   }
 });
 
-app.get('/api/narcotics', async (req, res) => {
+app.get('/api/narcotics', authenticateToken, async (req, res) => {
   try {
     const result = await query(`
       SELECT nr.*, p.name as product_name, p.generic_name
       FROM narcotic_register nr
       LEFT JOIN products p ON nr.product_id = p.id
+      WHERE nr.tenant_id = $1
       ORDER BY nr.dispensed_at DESC
-    `);
+    `, [crudTenantId(req)]);
     res.json({ ok: true, records: result.rows });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2172,9 +2218,9 @@ app.get('/api/narcotics', async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 // 10. CANONICAL HOST SYNC (Multi-Tenant Isolated Web & Desktop Integration)
 // ─────────────────────────────────────────────────────────────
-app.get('/api/db/sync', async (req, res) => {
+app.get('/api/db/sync', requireTenant(), async (req, res) => {
   try {
-    const tenantId = getTenantFromReq(req);
+    const tenantId = req.tenantDomain;
     const storeRows = await query(
       `SELECT table_key, data FROM pharmigo_sync_store WHERE tenant_id = $1`,
       [tenantId]
@@ -2207,7 +2253,7 @@ app.get('/api/db/sync', async (req, res) => {
     if (storeRows && storeRows.rows) {
       for (const row of storeRows.rows) {
         if (row.table_key && row.data !== undefined) {
-          resultData[row.table_key] = row.data;
+          resultData[row.table_key] = stripCredentials(row.data);
         }
       }
     }
@@ -2222,10 +2268,10 @@ app.get('/api/db/sync', async (req, res) => {
   }
 });
 
-app.post('/api/db/sync', async (req, res) => {
+app.post('/api/db/sync', requireTenant(), async (req, res) => {
   try {
-    const tenantId = getTenantFromReq(req);
-    const dump = req.body || {};
+    const tenantId = req.tenantDomain;
+    const dump = stripCredentials(req.body || {});
     const entries = Object.entries(dump);
     for (const [table, data] of entries) {
       if (data !== undefined && data !== null && table !== 'tenant') {
@@ -2246,10 +2292,11 @@ app.post('/api/db/sync', async (req, res) => {
   }
 });
 
-app.post('/api/db/update', async (req, res) => {
+app.post('/api/db/update', requireTenant(), async (req, res) => {
   try {
-    const tenantId = getTenantFromReq(req);
-    const { table, data, senderId } = req.body;
+    const tenantId = req.tenantDomain;
+    const { table, senderId } = req.body;
+    const data = req.body.data === null ? null : stripCredentials(req.body.data);
     if (!table) {
       return res.status(400).json({ error: 'table is required' });
     }
@@ -2294,17 +2341,18 @@ app.post('/api/db/update', async (req, res) => {
       } catch { sseClients.delete(c); }
     }
 
+    auditLog(query, req, 'db_table_updated', tenantId, { table }).catch(() => {});
     res.json({ ok: true, tenant: tenantId, seq: currentSequence });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'Sync update failed' });
   }
 });
 
 // ─────────────────────────────────────────────────────────────
 // 11. LAN WI-FI & TENANT CLOUD SYNC ENGINE (SSE STREAM & BROADCAST)
 // ─────────────────────────────────────────────────────────────
-app.get('/api/lan-sync/events', (req, res) => {
-  const tenantId = getTenantFromReq(req);
+app.get('/api/lan-sync/events', requireTenant(), (req, res) => {
+  const tenantId = req.tenantDomain;
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache, no-transform',
@@ -2336,10 +2384,10 @@ app.get('/api/lan-sync/events', (req, res) => {
   });
 });
 
-app.post('/api/lan-sync/broadcast', (req, res) => {
+app.post('/api/lan-sync/broadcast', requireTenant(), (req, res) => {
   try {
-    const tenantId = getTenantFromReq(req);
-    const parsed = req.body;
+    const tenantId = req.tenantDomain;
+    const parsed = stripCredentials(req.body || {});
     currentSequence++;
     const serverNow = Date.now();
     const event = {
@@ -2376,15 +2424,15 @@ app.post('/api/lan-sync/broadcast', (req, res) => {
   }
 });
 
-app.get('/api/lan-sync/history', (req, res) => {
-  const tenantId = getTenantFromReq(req);
+app.get('/api/lan-sync/history', requireTenant(), (req, res) => {
+  const tenantId = req.tenantDomain;
   const sinceSeq = parseInt(req.query.sinceSeq, 10) || 0;
-  const events = syncEventsHistory.filter((e) => (e.seq || 0) > sinceSeq && (!e.tenantId || e.tenantId === tenantId));
+  const events = syncEventsHistory.filter((e) => (e.seq || 0) > sinceSeq && e.tenantId === tenantId);
   res.json({ events, tenantId, latestSeq: currentSequence, latestTimestamp: Date.now() });
 });
 
-app.post('/api/lan-sync/reset', (req, res) => {
-  const tenantId = getTenantFromReq(req);
+app.post('/api/lan-sync/reset', requireTenant(), (req, res) => {
+  const tenantId = req.tenantDomain;
   for (let i = syncEventsHistory.length - 1; i >= 0; i--) {
     if (syncEventsHistory[i].tenantId === tenantId) {
       syncEventsHistory.splice(i, 1);
@@ -2396,9 +2444,9 @@ app.post('/api/lan-sync/reset', (req, res) => {
 // ─────────────────────────────────────────────────────────────
 // 12. RESTAURANT ERP HYBRID CLOUD & POSTGRESQL SYNC
 // ─────────────────────────────────────────────────────────────
-app.get('/api/restaurant/sync', async (req, res) => {
+app.get('/api/restaurant/sync', requireTenant((req) => req.query?.tenant || req.query?.tenant_id || req.query?.domain || req.headers['x-tenant-id'] || 'restaurant.mbasofthub.com'), async (req, res) => {
   try {
-    const tenantId = normalizeTenant(req.query?.tenant || req.query?.tenant_id || req.query?.domain || req.headers['x-tenant-id'] || resolveTenantId(req, 'restaurant.mbasofthub.com'));
+    const tenantId = req.tenantDomain;
     const [ordersRes, menuRes, tablesRes, settingsRes, storeRes] = await Promise.all([
       query(`SELECT * FROM restaurant_orders WHERE tenant_id = $1 ORDER BY id DESC LIMIT 500`, [tenantId]).catch(() => ({ rows: [] })),
       query(`SELECT * FROM restaurant_menu_items WHERE tenant_id = $1 AND is_available = true ORDER BY name ASC`, [tenantId]).catch(() => ({ rows: [] })),
@@ -2410,7 +2458,7 @@ app.get('/api/restaurant/sync', async (req, res) => {
     const data = {};
     for (const row of storeRes.rows || []) {
       if (row.table_key && row.data !== undefined) {
-        data[row.table_key] = row.data;
+        data[row.table_key] = stripCredentials(row.data);
       }
     }
 
@@ -2486,11 +2534,11 @@ app.get('/api/restaurant/sync', async (req, res) => {
   }
 });
 
-app.post('/api/restaurant/update', async (req, res) => {
+app.post('/api/restaurant/update', requireTenant((req) => req.query?.tenant || req.query?.tenant_id || req.query?.domain || req.headers['x-tenant-id'] || req.body?.tenant_id || 'restaurant.mbasofthub.com'), async (req, res) => {
   try {
-    const rawTenant = req.query?.tenant || req.query?.tenant_id || req.query?.domain || req.headers['x-tenant-id'] || req.body?.tenant_id || 'restaurant.mbasofthub.com';
-    const tenantId = normalizeTenant(rawTenant);
-    const { table, data, tables } = req.body || {};
+    const tenantId = req.tenantDomain;
+    const { table, tables } = req.body || {};
+    const data = req.body?.data === null ? null : stripCredentials(req.body?.data);
 
     const entries = [];
     if (tables && typeof tables === 'object') {
@@ -2503,7 +2551,8 @@ app.post('/api/restaurant/update', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'table or tables object is required' });
     }
 
-    for (const [tblKey, tblVal] of entries) {
+    for (const [tblKey, rawVal] of entries) {
+      const tblVal = rawVal === null ? null : stripCredentials(rawVal);
       if (tblVal === null) {
         await query(`DELETE FROM restaurant_sync_store WHERE tenant_id = $1 AND table_key = $2`, [tenantId, tblKey]);
       } else {
@@ -2536,26 +2585,34 @@ app.get('/api/restaurant/public-menu', async (req, res) => {
     for (const row of storeRows.rows || []) {
       data[row.table_key] = row.data;
     }
+    const pubSettings = stripCredentials(data.settings || {});
+    delete pubSettings.wifiPassword;
     res.json({
       ok: true,
       tenantId,
       menu_items: Array.isArray(data.menu_items) ? data.menu_items : [],
       categories: Array.isArray(data.categories) ? data.categories : [],
       tables: Array.isArray(data.tables) ? data.tables : [],
-      settings: data.settings || {},
+      settings: pubSettings,
     });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
 });
 
-app.post('/api/restaurant/qr-order', async (req, res) => {
+app.post('/api/restaurant/qr-order', qrOrderLimiter.middleware, async (req, res) => {
   try {
     const rawTenant = req.query?.tenant || req.query?.tenant_id || req.body?.tenant_id || 'restaurant.mbasofthub.com';
     const tenantId = normalizeTenant(rawTenant);
     const o = req.body || {};
-    if (!o.items || !Array.isArray(o.items) || o.items.length === 0) {
+    if (!o.items || !Array.isArray(o.items) || o.items.length === 0 || o.items.length > 100) {
       return res.status(400).json({ ok: false, error: 'Order items required' });
+    }
+    const tenantKnown = await query(
+      `SELECT 1 FROM saas_domains WHERE domain = $1 UNION SELECT 1 FROM restaurant_sync_store WHERE tenant_id = $1 LIMIT 1`, [tenantId]
+    ).catch(() => ({ rows: [] }));
+    if (tenantKnown.rows.length === 0) {
+      return res.status(404).json({ ok: false, error: 'Restaurant not found' });
     }
     const orderId = o.id || `qr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const orderNumber = o.orderNumber || `QR-${Date.now().toString().slice(-4)}`;
@@ -2570,7 +2627,7 @@ app.post('/api/restaurant/qr-order', async (req, res) => {
         payment_method, payment_status, status, timestamp
       )
       VALUES ($1,$2,$3,$4,'dine_in',$5,$6,$7,$8,'QR-GUEST','QR Table Guest',$9::jsonb,$10,0,$11,$12,0,$13,'cash','pending','counter_review',$14)
-      ON CONFLICT (order_id) DO NOTHING
+      ON CONFLICT (tenant_id, order_id) DO NOTHING
     `, [
       tenantId, orderId, orderNumber, kotNumber,
       o.tableId || null, o.tableNumber || 'QR', o.customerName || 'QR Table Guest', o.customerPhone || null,
@@ -2584,9 +2641,9 @@ app.post('/api/restaurant/qr-order', async (req, res) => {
   }
 });
 
-app.post('/api/restaurant/orders', async (req, res) => {
+app.post('/api/restaurant/orders', requireTenant((req) => resolveTenantId(req, 'restaurant.mbasofthub.com')), async (req, res) => {
   try {
-    const tenantId = resolveTenantId(req, 'restaurant.mbasofthub.com');
+    const tenantId = req.tenantDomain;
     const o = req.body;
     if (!o.id || !o.orderNumber) {
       return res.status(400).json({ error: 'order id and orderNumber required' });
@@ -2601,8 +2658,7 @@ app.post('/api/restaurant/orders', async (req, res) => {
         payment_method, payment_status, status, timestamp
       )
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
-      ON CONFLICT (order_id) DO UPDATE SET
-        tenant_id = EXCLUDED.tenant_id,
+      ON CONFLICT (tenant_id, order_id) DO UPDATE SET
         payment_status = EXCLUDED.payment_status,
         payment_method = EXCLUDED.payment_method,
         status = EXCLUDED.status,
@@ -2627,9 +2683,9 @@ app.post('/api/restaurant/orders', async (req, res) => {
   }
 });
 
-app.post('/api/restaurant/sync-batch', async (req, res) => {
+app.post('/api/restaurant/sync-batch', requireTenant((req) => resolveTenantId(req, 'restaurant.mbasofthub.com')), async (req, res) => {
   try {
-    const tenantId = resolveTenantId(req, 'restaurant.mbasofthub.com');
+    const tenantId = req.tenantDomain;
     const { orders = [] } = req.body;
     let savedOrders = 0;
 
@@ -2644,7 +2700,7 @@ app.post('/api/restaurant/sync-batch', async (req, res) => {
           payment_method, payment_status, status, timestamp
         )
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
-        ON CONFLICT (order_id) DO NOTHING
+        ON CONFLICT (tenant_id, order_id) DO NOTHING
       `, [
         tenantId, o.id, o.orderNumber, o.kotNumber || null, o.orderType || 'dine_in',
         o.tableId || null, o.tableNumber || null, o.roomNumber || null,
@@ -2668,10 +2724,9 @@ app.post('/api/restaurant/sync-batch', async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 // 14. SCHOOL & MADRASA ERP CLOUD SYNC APIS (MULTI-TENANT ISOLATED)
 // ─────────────────────────────────────────────────────────────
-app.get('/api/school/sync', async (req, res) => {
+app.get('/api/school/sync', requireTenant((req) => req.query?.tenant || req.query?.tenant_id || req.query?.domain || req.headers['x-tenant-id'] || 'school.mbasofthub.com'), async (req, res) => {
   try {
-    const rawTenant = req.query?.tenant || req.query?.tenant_id || req.query?.domain || req.headers['x-tenant-id'] || 'school.mbasofthub.com';
-    const tenantId = normalizeTenant(rawTenant);
+    const tenantId = req.tenantDomain;
 
     const storeRows = await query(
       `SELECT table_key, data, updated_at FROM school_sync_store WHERE tenant_id = $1`,
@@ -2681,7 +2736,7 @@ app.get('/api/school/sync', async (req, res) => {
     const data = {};
     for (const row of storeRows.rows || []) {
       if (row.table_key && row.data !== undefined) {
-        data[row.table_key] = row.data;
+        data[row.table_key] = stripCredentials(row.data);
       }
     }
 
@@ -2699,14 +2754,14 @@ app.get('/api/school/sync', async (req, res) => {
         ok: true,
         tenantId,
         data,
-        students: studentsRes.rows,
-        teachers: teachersRes.rows,
+        students: stripCredentials(studentsRes.rows),
+        teachers: stripCredentials(teachersRes.rows),
         classes: classesRes.rows,
-        fees: feesRes.rows,
-        settings: settingsRes.rows.reduce((acc, row) => {
+        fees: stripCredentials(feesRes.rows),
+        settings: stripCredentials(settingsRes.rows.reduce((acc, row) => {
           acc[row.key] = row.value;
           return acc;
-        }, {}),
+        }, {})),
       });
     }
 
@@ -2720,11 +2775,11 @@ app.get('/api/school/sync', async (req, res) => {
   }
 });
 
-app.post('/api/school/update', async (req, res) => {
+app.post('/api/school/update', requireTenant((req) => req.query?.tenant || req.query?.tenant_id || req.query?.domain || req.headers['x-tenant-id'] || req.body?.tenant_id || 'school.mbasofthub.com'), async (req, res) => {
   try {
-    const rawTenant = req.query?.tenant || req.query?.tenant_id || req.query?.domain || req.headers['x-tenant-id'] || req.body?.tenant_id || 'school.mbasofthub.com';
-    const tenantId = normalizeTenant(rawTenant);
-    const { table, data, tables } = req.body || {};
+    const tenantId = req.tenantDomain;
+    const { table, tables } = req.body || {};
+    const data = req.body?.data === null ? null : stripCredentials(req.body?.data);
 
     const entries = [];
     if (tables && typeof tables === 'object') {
@@ -2737,7 +2792,8 @@ app.post('/api/school/update', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'table or tables object is required' });
     }
 
-    for (const [tblKey, tblVal] of entries) {
+    for (const [tblKey, rawVal] of entries) {
+      const tblVal = rawVal === null ? null : stripCredentials(rawVal);
       if (tblVal === null) {
         await query(`DELETE FROM school_sync_store WHERE tenant_id = $1 AND table_key = $2`, [tenantId, tblKey]);
       } else {
@@ -2758,10 +2814,9 @@ app.post('/api/school/update', async (req, res) => {
   }
 });
 
-app.post('/api/school/sync-batch', async (req, res) => {
+app.post('/api/school/sync-batch', requireTenant((req) => req.query?.tenant || req.query?.tenant_id || req.headers['x-tenant-id'] || req.body?.tenant_id || 'school.mbasofthub.com'), async (req, res) => {
   try {
-    const rawTenant = req.query?.tenant || req.query?.tenant_id || req.headers['x-tenant-id'] || req.body?.tenant_id || 'school.mbasofthub.com';
-    const tenant_id = normalizeTenant(rawTenant);
+    const tenant_id = req.tenantDomain;
     const { students = [], fees = [], settings } = req.body;
     let savedStudents = 0;
     let savedFees = 0;
@@ -2771,7 +2826,7 @@ app.post('/api/school/sync-batch', async (req, res) => {
       await query(`
         INSERT INTO school_students (id, tenant_id, roll_number, name, father_name, class_id, class_name, phone, status, data, updated_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, now())
-        ON CONFLICT (id) DO UPDATE SET
+        ON CONFLICT (tenant_id, id) DO UPDATE SET
           roll_number = EXCLUDED.roll_number,
           name = EXCLUDED.name,
           father_name = EXCLUDED.father_name,
@@ -2785,7 +2840,7 @@ app.post('/api/school/sync-batch', async (req, res) => {
         s.id, tenant_id, s.rollNumber || s.roll_number || null, s.name,
         s.fatherName || s.father_name || null, s.classId || s.class_id || null,
         s.className || s.class_name || null, s.phone || null, s.status || 'Active',
-        JSON.stringify(s)
+        JSON.stringify(stripCredentials(s))
       ]);
       savedStudents++;
     }
@@ -2795,7 +2850,7 @@ app.post('/api/school/sync-batch', async (req, res) => {
       await query(`
         INSERT INTO school_fees (id, tenant_id, student_id, student_name, amount, amount_paid, status, period_month, period_year, data, updated_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, now())
-        ON CONFLICT (id) DO UPDATE SET
+        ON CONFLICT (tenant_id, id) DO UPDATE SET
           amount = EXCLUDED.amount,
           amount_paid = EXCLUDED.amount_paid,
           status = EXCLUDED.status,
@@ -2807,7 +2862,7 @@ app.post('/api/school/sync-batch', async (req, res) => {
         f.id, tenant_id, f.studentId || f.student_id || null, f.studentName || f.student_name || null,
         Number(f.amount) || 0, Number(f.amountPaid || f.amount_paid) || 0, f.status || 'Unpaid',
         Number(f.periodMonth || f.period_month) || null, Number(f.periodYear || f.period_year) || null,
-        JSON.stringify(f)
+        JSON.stringify(stripCredentials(f))
       ]);
       savedFees++;
     }
@@ -2833,9 +2888,9 @@ app.post('/api/school/sync-batch', async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 // 15. SHOPPIGO RETAIL & ENTERPRISE CLOUD SYNC APIS
 // ─────────────────────────────────────────────────────────────
-app.get('/api/shopigo/sync', async (req, res) => {
+app.get('/api/shopigo/sync', requireTenant((req) => req.query.tenant_id || req.headers['x-tenant-domain'] || 'shopigo.pages.dev'), async (req, res) => {
   try {
-    const tenantId = req.query.tenant_id || req.headers['x-tenant-domain'] || 'shopigo.pages.dev';
+    const tenantId = req.tenantDomain;
     const [productsRes, customersRes, salesRes, settingsRes, storeRes] = await Promise.all([
       query(`SELECT * FROM shopigo_products WHERE tenant_id = $1 AND is_active = true ORDER BY name ASC LIMIT 1000`, [tenantId]).catch(() => ({ rows: [] })),
       query(`SELECT * FROM shopigo_customers WHERE tenant_id = $1 ORDER BY name ASC LIMIT 500`, [tenantId]).catch(() => ({ rows: [] })),
@@ -2847,7 +2902,7 @@ app.get('/api/shopigo/sync', async (req, res) => {
     const tables = {};
     let latestUpdate = null;
     for (const row of storeRes.rows || []) {
-      tables[row.table_key] = row.data;
+      tables[row.table_key] = stripCredentials(row.data);
       if (!latestUpdate || (row.updated_at && new Date(row.updated_at) > new Date(latestUpdate))) {
         latestUpdate = row.updated_at;
       }
@@ -2874,10 +2929,11 @@ app.get('/api/shopigo/sync', async (req, res) => {
   }
 });
 
-app.post('/api/shopigo/sync-batch', async (req, res) => {
+app.post('/api/shopigo/sync-batch', requireTenant((req) => req.headers['x-tenant-domain'] || req.body?.tenant_id || 'shopigo.pages.dev'), async (req, res) => {
   try {
-    const { tenant_id = 'shopigo.pages.dev', sales = [], products = [], tables = null } = req.body || {};
-    const tenantId = req.headers['x-tenant-domain'] || tenant_id || 'shopigo.pages.dev';
+    const { sales = [], products = [], tables = null } = req.body || {};
+    const tenantId = req.tenantDomain;
+    const tenant_id = tenantId;
     let savedSales = 0;
     let savedProducts = 0;
     let savedTables = 0;
@@ -2891,7 +2947,7 @@ app.post('/api/shopigo/sync-batch', async (req, res) => {
            ON CONFLICT (tenant_id, table_key) DO UPDATE SET
              data = EXCLUDED.data,
              updated_at = now()`,
-          [tenantId, String(tblKey).slice(0, 64), JSON.stringify(tblData)]
+          [tenantId, String(tblKey).slice(0, 64), JSON.stringify(stripCredentials(tblData))]
         );
         savedTables++;
       }
@@ -2907,7 +2963,7 @@ app.post('/api/shopigo/sync-batch', async (req, res) => {
           items, subtotal, discount, tax, total, payment_method, status, created_at
         )
         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12, $13)
-        ON CONFLICT (client_uuid) DO NOTHING
+        ON CONFLICT (tenant_id, client_uuid) DO NOTHING
       `, [
         tenant_id, clientUuid, s.invoice_no || s.invoiceNo || null,
         s.customer_id || s.customerId || null, s.customer_name || s.customerName || null,
@@ -2923,7 +2979,7 @@ app.post('/api/shopigo/sync-batch', async (req, res) => {
       await query(`
         INSERT INTO shopigo_products (id, tenant_id, name, category, barcode, cost_price, sale_price, stock_qty, min_stock, is_active, data, updated_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, now())
-        ON CONFLICT (id) DO UPDATE SET
+        ON CONFLICT (tenant_id, id) DO UPDATE SET
           name = EXCLUDED.name,
           category = EXCLUDED.category,
           barcode = EXCLUDED.barcode,
@@ -2937,7 +2993,7 @@ app.post('/api/shopigo/sync-batch', async (req, res) => {
         p.id, tenant_id, p.name, p.category || null, p.barcode || null,
         Number(p.costPrice || p.cost_price) || 0, Number(p.salePrice || p.sale_price) || 0,
         Number(p.stockQty || p.stock_qty) || 0, Number(p.minStock || p.min_stock) || 5,
-        p.isActive !== undefined ? p.isActive : true, JSON.stringify(p)
+        p.isActive !== undefined ? p.isActive : true, JSON.stringify(stripCredentials(p))
       ]);
       savedProducts++;
     }
@@ -2962,8 +3018,11 @@ mountAnalyticsAndDemoRoutes(app, {
   issueSaasDomainKey,
   revokeSaasDomainRecord,
   computeSaasDomainHash8,
+  jwtSecret: JWT_SECRET,
+  normalizeTenant,
+  defaultClientNameForProduct,
 });
-mountSaasAiRoutes(app, { query, normalizeTenant });
+mountSaasAiRoutes(app, { query, normalizeTenant, requireTenant, createRateLimiter });
 const adminPublicDir = path.resolve(__dirname_idx, '..', 'public', 'admin');
 app.get('/admin', (_req, res) => res.sendFile(path.join(adminPublicDir, 'index.html')));
 app.use('/admin', express.static(adminPublicDir));
@@ -2981,7 +3040,11 @@ async function start() {
   });
 }
 
-start().catch((err) => {
-  console.error('❌ Failed to start Pharmigo backend:', err);
-  process.exit(1);
-});
+export { app };
+
+if (process.env.NODE_ENV !== 'test') {
+  start().catch((err) => {
+    console.error('❌ Failed to start Pharmigo backend:', err);
+    process.exit(1);
+  });
+}
