@@ -101,3 +101,60 @@ PIN stripped). No secret values in this report.
   single Railway instance.
 - `users` table passwords are bcrypt (already); tenant admin secrets are
   scrypt with legacy-SHA256 rehash-on-login (already present, kept).
+
+## Round 8 (2026-12-19, from Round-7 live retest)
+
+### 1. Email OTP diagnostics
+Root cause of "Email OTP delivery is unavailable": that exact message fires
+only when RESEND_API_KEY is unset (validateResendConfig). Resend rejections
+(unverified domain, bad key) previously returned a different generic 502
+with no server-side reason. Now (`src/otpMail.js`):
+- Boot log states whether Resend is configured; RESEND_FROM format validated.
+- Every send logs Resend HTTP status + error name/message (never the API key
+  or the OTP). Client messages stay generic (anti-enumeration unchanged).
+- `GET /api/health` reports `emailOtp: configured|not_configured` (no secrets).
+
+Owner Resend setup (Railway env):
+1. resend.com -> Domains -> Add `mbasofthub.com`; add the DNS records Resend
+   shows (SPF/DKIM TXT) in Cloudflare; wait until status = Verified.
+2. API Keys -> Create (Sending access) -> set `RESEND_API_KEY` in Railway.
+3. Set `RESEND_FROM=MBA SoftHub <noreply@mbasofthub.com>` (sender domain MUST
+   be the verified domain, otherwise Resend returns 403 and OTP fails).
+4. Redeploy; confirm `GET /api/health` shows `"emailOtp":"configured"` and
+   Railway logs show `[otp] Resend configured`.
+
+### 2. Signup IP-block state (machine-readable)
+`POST /api/saas/demo-request` now returns:
+- `status`: `trial_active` | `ip_trial_claimed` | `pending_approval`
+- `portalReady`: true only when the trial was actually granted
+- `approvalRequired`: true when not granted
+- `existingTrial`: `{ slug, domain, url, expiresAt, daysRemaining }` when blocked
+- NO `recoveryKey`, `licenseKey`, `tenantToken` or `generatedPassword` for
+  non-activated tenants (`recoveryKeyStatus: 'pending_activation'` instead;
+  the key hash is stored and a usable key is issued at activation/password reset)
+`POST /api/saas/start-trial` IP-blocked 403s carry the same
+`status/approvalRequired/existingTrial` fields.
+Landing page (main_mbasofthub, not in git) MUST render off `status`/
+`portalReady` — show "approval needed / trial already claimed on <existingTrial.domain>"
+instead of "portal is ready" when `portalReady` is false.
+
+### 3. License key contract
+- Trial signup returns the key as `licenseKey` (also stored on the domain).
+- `GET /api/saas/status` includes `licenseKey` ONLY for a valid tenant token
+  or master (previously leaked to anonymous callers on unactivated domains).
+- The Round-7 panel showed no key because that signup was IP-blocked
+  (no key is issued until activation — now explicit via `status`).
+
+### 4. Fake-tenant status
+Shape confirmed stable + tested: `{ exists:false, status:'not_found',
+isLocked:true, ... }`, no license key, no auto-registration.
+
+### 5. Placeholder cleanup
+`POST /api/saas/admin/cleanup-placeholders` (master secret header
+`x-mba-secret`). Dry-run by default: lists domains that are placeholders by
+ALL guards (status unactivated, no license key, no demo request/cloud
+account, no school/restaurant sync data, no pharmacy tenant record).
+Delete only with `{ "dryRun": false }`. Run dry-run first, review the list
+(e.g. the Round-6-era `totally-fake-school-xyz` row), then delete.
+
+Tests: 18 existing + 10 new (test/round8.test.js) pass; boot smoke PASS.
