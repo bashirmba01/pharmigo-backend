@@ -8,7 +8,7 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "seed": "node src/seed.js",
-    "test": "NODE_ENV=test node --test test/auth.test.js test/http.test.js test/round8.test.js"
+    "test": "NODE_ENV=test node --test test/auth.test.js test/http.test.js test/round8.test.js test/round13.test.js"
   },
   "dependencies": {
     "bcrypt": "^5.1.1",
