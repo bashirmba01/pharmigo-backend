@@ -18,7 +18,7 @@ import {
   hashTenantSecret, verifyTenantSecret, stripCredentials,
   computeDomainHash8 as computeDomainHash8Auth, computeSaasSignature as computeSaasSignatureAuth,
   buildSaasLicenseKey, verifySaasLicenseKey, saasSalt, LEGACY_SAAS_SALT,
-  createTenantAuth, auditLog, hashOtp,
+  createTenantAuth, auditLog, hashOtp, refreshTenantToken,
 } from './auth.js';
 
 const __filename_idx = fileURLToPath(import.meta.url);
@@ -1388,6 +1388,25 @@ app.post('/api/saas/verify-tenant-login', loginLimiter.middleware, async (req, r
     return res.json({ ok: true, authenticated: false, hasCloudAccount: true });
   } catch (err) {
     return res.status(500).json({ ok: false, authenticated: false, error: 'Login verification failed' });
+  }
+});
+
+// Tenant token refresh: exchange a valid tenant token or the tenant's
+// stored license key for a fresh 30d tenant_session JWT. Lets web clients
+// keep cloud sync alive without re-entering the owner password (Restaurant
+// sync 401 root cause: token was issued at login but never stored/refreshed).
+app.post('/api/saas/tenant-token/refresh', loginLimiter.middleware, async (req, res) => {
+  try {
+    const domain = normalizeTenant(req.body?.domain || req.query?.domain || '');
+    const out = await refreshTenantToken(req, domain, {
+      resolveAuth: tenantAuth.resolveAuth,
+      signToken: (payload) => jwt.sign(payload, JWT_SECRET, { expiresIn: '30d' }),
+    });
+    if (!out.ok) return res.status(out.status).json({ ok: false, error: out.error });
+    auditLog(query, req, 'tenant_token_refresh', out.domain, { via: out.via }).catch(() => {});
+    return res.json({ ok: true, tenantToken: out.tenantToken, token: out.tenantToken, domain: out.domain });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: 'Token refresh failed' });
   }
 });
 
