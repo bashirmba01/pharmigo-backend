@@ -336,6 +336,7 @@ const recoveryLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10 })
 const otpRequestLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5, keyFn: (req) => `${req.ip || ''}:${String(req.body?.domain || '').toLowerCase()}:${String(req.body?.email || '').toLowerCase()}` });
 const signupLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 10 });
 const licenseLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20 });
+const renewLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 10, keyFn: (req) => `${req.ip || ''}:${String(req.body?.domain || req.body?.tenant || req.query?.domain || '').toLowerCase()}` });
 const qrOrderLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 30 });
 
 function clientIp(req) {
@@ -1410,6 +1411,99 @@ app.post('/api/saas/tenant-token/refresh', loginLimiter.middleware, async (req, 
   }
 });
 
+// ── Subscription renewal requests ───────────────────────────────────────────
+// Tenant side: POST /api/saas/renew-request files a PENDING request only —
+// it never extends the subscription (honest renewal: activation happens
+// when the master approves after confirming payment). Master side: list +
+// approve/reject under /api/saas/admin/renew-requests.
+const RENEW_MONTHS = [1, 3, 6, 12];
+
+function addMonthsUtc(date, months) {
+  const d = new Date(date);
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  const lastDay = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, lastDay));
+  return d;
+}
+
+function mapRenewalRow(r) {
+  return {
+    id: r.id,
+    domain: r.domain,
+    productCode: r.product_code,
+    months: Number(r.months),
+    paymentRef: r.payment_ref || '',
+    status: r.status,
+    requestedBy: r.requested_by || '',
+    decidedBy: r.decided_by || '',
+    decidedAt: r.decided_at || null,
+    newExpiresAt: r.new_expires_at || null,
+    createdAt: r.created_at,
+    ...(r.domain_status !== undefined ? { domainStatus: r.domain_status, domainExpiresAt: r.domain_expires_at || null, clientName: r.client_name || '' } : {}),
+  };
+}
+
+app.post('/api/saas/renew-request', renewLimiter.middleware, async (req, res) => {
+  try {
+    const rawDomain = String(req.body?.domain || req.body?.tenant || req.query?.domain || req.headers['x-tenant-domain'] || '').trim();
+    const requested = rawDomain ? normalizeTenant(rawDomain) : '';
+    const auth = await tenantAuth.resolveAuth(req, requested);
+    if (!auth.ok) return res.status(auth.status || 401).json({ ok: false, error: auth.error || 'Unauthorized' });
+    if (auth.auth.kind === 'user') {
+      return res.status(403).json({ ok: false, error: 'Forbidden: renewal requires a tenant session' });
+    }
+    const domain = auth.auth.domain || requested;
+    if (!domain) return res.status(400).json({ ok: false, error: 'Tenant domain required' });
+
+    const months = parseInt(req.body?.months, 10);
+    if (!RENEW_MONTHS.includes(months)) {
+      return res.status(400).json({ ok: false, error: 'months must be one of 1, 3, 6, 12' });
+    }
+    const paymentRef = String(req.body?.paymentRef || req.body?.payment_ref || '').trim().slice(0, 120);
+
+    const domRes = await query(
+      `SELECT domain, product_code, status, expires_at, client_name FROM saas_domains WHERE domain = $1 LIMIT 1`,
+      [domain]
+    ).catch(() => ({ rows: [] }));
+    let productCode = canonicalSaasProduct(domRes.rows[0]?.product_code || req.body?.productCode || 'PHM');
+    if (!domRes.rows[0]) {
+      const reqRes = await query(
+        `SELECT id, product_code FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
+        [domain.toLowerCase()]
+      ).catch(() => ({ rows: [] }));
+      if (!reqRes.rows[0]) return res.status(404).json({ ok: false, error: 'Tenant not found' });
+      productCode = canonicalSaasProduct(reqRes.rows[0].product_code || productCode);
+    }
+
+    const pending = await query(
+      `SELECT id, domain, months, status, created_at FROM saas_renewal_requests WHERE domain = $1 AND months = $2 AND status = 'pending' ORDER BY created_at DESC LIMIT 1`,
+      [domain, months]
+    ).catch(() => ({ rows: [] }));
+    if (pending.rows[0]) {
+      return res.json({
+        ok: true, alreadyPending: true, requestId: pending.rows[0].id, status: 'pending',
+        domain, months, message: 'Renewal request already pending — the owner will activate your subscription after confirming payment.',
+      });
+    }
+
+    const ins = await query(
+      `INSERT INTO saas_renewal_requests (domain, product_code, months, payment_ref, status, requested_by, ip_address)
+       VALUES ($1, $2, $3, $4, 'pending', $5, $6) RETURNING id, domain, months, status, created_at`,
+      [domain, productCode, months, paymentRef, String(auth.auth.user || auth.auth.kind || ''), clientIp(req)]
+    );
+    const row = ins.rows[0];
+    auditLog(query, req, 'renewal_requested', domain, { requestId: row.id, months, via: auth.auth.kind }).catch(() => {});
+    return res.status(201).json({
+      ok: true, requestId: row.id, status: 'pending', domain, months,
+      message: 'Renewal request sent — the owner will activate your subscription after confirming payment.',
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: 'Renewal request failed' });
+  }
+});
+
 app.post('/api/saas/update-tenant-password', recoveryLimiter.middleware, async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || '');
@@ -1658,6 +1752,122 @@ app.post('/api/saas/admin/reissue-recovery-key', async (req, res) => {
 });
 
 // 4b. Master Keygen Admin: List ALL Per-IP 30-Day Web Trials & Manage IP Trials
+// 4a3. Master-only renewal request review. Approve extends the tenant
+// subscription by the requested months from max(now, current expiry) and
+// marks the request approved; reject only marks it rejected. Revoked
+// tenants cannot be renewed here (un-revoke via /api/saas/admin/update).
+app.get('/api/saas/admin/renew-requests', async (req, res) => {
+  if (!isMasterAuthorized(req)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
+  }
+  try {
+    const status = String(req.query?.status || 'pending').toLowerCase();
+    if (!['pending', 'approved', 'rejected', 'all'].includes(status)) {
+      return res.status(400).json({ ok: false, error: 'status must be pending, approved, rejected or all' });
+    }
+    const r = await query(
+      `SELECT rr.*, d.status AS domain_status, d.expires_at AS domain_expires_at, d.client_name
+         FROM saas_renewal_requests rr
+         LEFT JOIN saas_domains d ON d.domain = rr.domain
+        WHERE ($1 = 'all' OR rr.status = $1)
+        ORDER BY rr.created_at DESC
+        LIMIT 200`,
+      [status]
+    );
+    const requests = r.rows.map(mapRenewalRow);
+    return res.json({ ok: true, count: requests.length, requests });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+async function loadRenewalRequest(id) {
+  const r = await query(`SELECT * FROM saas_renewal_requests WHERE id = $1 LIMIT 1`, [id]).catch(() => ({ rows: [] }));
+  return r.rows[0] || null;
+}
+
+app.post('/api/saas/admin/renew-requests/:id/approve', async (req, res) => {
+  if (!isMasterAuthorized(req)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
+  }
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ ok: false, error: 'Invalid request id' });
+    const request = await loadRenewalRequest(id);
+    if (!request) return res.status(404).json({ ok: false, error: 'Renewal request not found' });
+    if (request.status !== 'pending') {
+      return res.status(409).json({ ok: false, error: `Renewal request already ${request.status}` });
+    }
+    const domain = normalizeTenant(request.domain);
+    const months = parseInt(request.months, 10);
+    const domRes = await query(`SELECT * FROM saas_domains WHERE domain = $1 LIMIT 1`, [domain]).catch(() => ({ rows: [] }));
+    const domRow = domRes.rows[0] || null;
+    if (domRow?.status === 'revoked') {
+      return res.status(409).json({ ok: false, error: 'Tenant is revoked — un-revoke via admin update before approving a renewal' });
+    }
+
+    const now = new Date();
+    const currentExp = domRow?.expires_at ? new Date(domRow.expires_at) : null;
+    const isLifetime = currentExp && currentExp.getUTCFullYear() >= 2090;
+    const base = currentExp && currentExp > now ? currentExp : now;
+    const newExpiry = isLifetime ? currentExp : addMonthsUtc(base, months);
+    const productCode = canonicalSaasProduct(domRow?.product_code || request.product_code || 'PHM');
+
+    const up = await query(
+      `INSERT INTO saas_domains (domain, client_name, product_code, status, expires_at, notes, updated_at)
+       VALUES ($1, $2, $3, 'active', $4, $5, now())
+       ON CONFLICT (domain) DO UPDATE SET
+         status = 'active',
+         expires_at = $4,
+         notes = COALESCE(NULLIF($5, ''), saas_domains.notes),
+         updated_at = now()
+       RETURNING *`,
+      [domain, domRow?.client_name || defaultClientNameForProduct(domain, productCode), productCode, newExpiry.toISOString(), `Renewal approved (+${months} months, request #${id})`]
+    );
+    await query(
+      `UPDATE mba_demo_requests SET trial_expires_at = $1, updated_at = now() WHERE LOWER(demo_domain) = $2`,
+      [newExpiry.toISOString(), domain.toLowerCase()]
+    ).catch(() => {});
+    await query(
+      `UPDATE saas_ip_trials SET status = 'converted', expires_at = GREATEST(expires_at, $3) WHERE domain = $1 AND product_code = $2`,
+      [domain, productCode, newExpiry.toISOString()]
+    ).catch(() => {});
+
+    const upd = await query(
+      `UPDATE saas_renewal_requests SET status = 'approved', decided_by = 'master', decided_at = now(), new_expires_at = $1, updated_at = now() WHERE id = $2 RETURNING *`,
+      [newExpiry.toISOString(), id]
+    );
+    auditLog(query, req, 'renewal_approved', domain, { requestId: id, months, newExpiresAt: newExpiry.toISOString() }).catch(() => {});
+    const record = up.rows[0] ? { ...up.rows[0], ...evaluateSaasRow(up.rows[0]) } : null;
+    return res.json({ ok: true, request: mapRenewalRow(upd.rows[0] || { ...request, status: 'approved', new_expires_at: newExpiry.toISOString() }), record });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/saas/admin/renew-requests/:id/reject', async (req, res) => {
+  if (!isMasterAuthorized(req)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
+  }
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ ok: false, error: 'Invalid request id' });
+    const request = await loadRenewalRequest(id);
+    if (!request) return res.status(404).json({ ok: false, error: 'Renewal request not found' });
+    if (request.status !== 'pending') {
+      return res.status(409).json({ ok: false, error: `Renewal request already ${request.status}` });
+    }
+    const upd = await query(
+      `UPDATE saas_renewal_requests SET status = 'rejected', decided_by = 'master', decided_at = now(), updated_at = now() WHERE id = $1 RETURNING *`,
+      [id]
+    );
+    auditLog(query, req, 'renewal_rejected', normalizeTenant(request.domain), { requestId: id, months: Number(request.months) }).catch(() => {});
+    return res.json({ ok: true, request: mapRenewalRow(upd.rows[0] || { ...request, status: 'rejected' }) });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.post('/api/saas/admin/ip-trial/action', async (req, res) => {
   if (!isMasterAuthorized(req)) {
     return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
