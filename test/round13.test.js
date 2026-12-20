@@ -48,6 +48,17 @@ function fakeQuery(sql, params = []) {
     return { rows: [{ ...row }] };
   }
   if (q.includes('UPDATE saas_domains SET license_key')) return { rows: [] };
+  if (q.includes('UPDATE saas_domains SET')) {
+    const row = store.domains.get(String(params[0]).toLowerCase());
+    return { rows: row ? [{ ...row }] : [] };
+  }
+  if (q.includes('FROM saas_domains') && q.includes('ANY($1::text[])')) {
+    const cands = (params[0] || []).map((d) => String(d).toLowerCase());
+    const pref = String(params[1] || '').toLowerCase();
+    const rows = cands.map((d) => store.domains.get(d)).filter(Boolean);
+    rows.sort((a, b) => (b.domain.toLowerCase() === pref) - (a.domain.toLowerCase() === pref));
+    return { rows: rows.slice(0, 1).map((r) => ({ ...r })) };
+  }
   if (q.includes('FROM saas_domains') && q.includes('LIKE')) {
     const slug = String(params[0]).toLowerCase();
     const row = [...store.domains.values()].find((d) => d.domain.toLowerCase() === slug || d.domain.toLowerCase().startsWith(`${slug}.`));
@@ -99,6 +110,13 @@ function fakeQuery(sql, params = []) {
     }
     return { rows: [] };
   }
+  if (q.includes('FROM mba_demo_requests') && q.includes('ANY($1::text[])')) {
+    const cands = (params[0] || []).map((d) => String(d).toLowerCase());
+    const pref = String(params[1] || '').toLowerCase();
+    const rows = store.demoRequests.filter((r) => cands.includes(r.demo_domain.toLowerCase()));
+    rows.sort((a, b) => ((b.demo_domain.toLowerCase() === pref) - (a.demo_domain.toLowerCase() === pref)) || (b.id - a.id));
+    return { rows: rows.slice(0, 1).map((r) => ({ ...r })) };
+  }
   if (q.includes('FROM mba_demo_requests') && q.includes('LIKE')) {
     const slug = String(params[0]).toLowerCase();
     const rows = store.demoRequests.filter((r) => r.demo_domain.toLowerCase() === slug || r.demo_domain.toLowerCase().startsWith(`${slug}.`));
@@ -142,6 +160,9 @@ test('signup fresh activation: requestId === id === requestCode, status + portal
   assert.equal(r.json.requestCode, r.json.requestId);
   assert.ok(r.json.recoveryKey, 'fresh activation returns recoveryKey');
   assert.equal(r.json.recoveryKeyAvailable, true);
+  // Portal-host migration: new Pharmigo tenants mint under pharmigo host.
+  assert.equal(r.json.demoDomain, 'fresh-pharmacy.pharmigo.mbasofthub.com');
+  assert.equal(r.json.demoUrl, 'https://pharmigo.mbasofthub.com/?tenant=fresh-pharmacy.pharmigo.mbasofthub.com');
 });
 
 test('signup IP-claimed: requestId/id present, recoveryKeyAvailable true, key never re-sent', async () => {
@@ -172,6 +193,63 @@ test('signup reuse-existing: requestId/id/status/portalReady + recoveryKeyAvaila
   assert.equal(r.json.portalReady, true);
   assert.equal(r.json.recoveryKeyAvailable, true);
   assert.equal(r.json.recoveryKey, undefined);
+  // Legacy pharma-domain tenant: domain stays legacy, URL canonicalized to
+  // the pharmigo host with the legacy tenant param preserved.
+  assert.equal(r.json.demoDomain, DOMAIN);
+  assert.equal(r.json.demoUrl, `https://pharmigo.mbasofthub.com/?tenant=${DOMAIN}`);
+});
+
+test('signup repeat matching legacy pharma trial: no duplicate tenant/trial minted', async () => {
+  const reqCountBefore = store.demoRequests.length;
+  const r = await call('POST', '/api/saas/demo-request', {
+    productCode: 'PHM', ownerName: 'QA Tester', shopName: 'QA Pharmacy', phone: '03001234567',
+    email: 'qa@example.com', city: 'Quetta', adminUsername: 'admin', adminPassword: 'DummyPass#123',
+  }, GEO);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.alreadyRegistered, true);
+  assert.equal(r.json.demoDomain, DOMAIN);
+  assert.equal(store.demoRequests.length, reqCountBefore, 'no new demo request row');
+  assert.equal(store.domains.has('qa-pharmacy.pharmigo.mbasofthub.com'), false, 'no pharmigo-base twin minted');
+});
+
+test('signup same slug, different owner vs legacy tenant: suffixed under pharmigo host, no takeover', async () => {
+  const r = await call('POST', '/api/saas/demo-request', {
+    productCode: 'PHM', ownerName: 'Other Owner', shopName: 'QA Pharmacy', phone: '03005554444',
+    email: 'other@example.com', city: 'Quetta', adminUsername: 'admin', adminPassword: 'DummyPass#123',
+  }, GEO);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.match(r.json.demoDomain, /^qa-pharmacy-[0-9a-f]{4}\.pharmigo\.mbasofthub\.com$/);
+  assert.notEqual(r.json.demoDomain, DOMAIN);
+  assert.equal(r.json.alreadyRegistered, undefined);
+});
+
+test('signup IP trial claimed on legacy pharma base: same shop keeps original trial window', async () => {
+  const ipExpiry = new Date(Date.now() + 86400000 * 10).toISOString();
+  store.ipTrial = {
+    id: 7, ip_address: '127.0.0.1', product_code: 'PHM', domain: 'legacy-shop.pharma.mbasofthub.com',
+    client_name: 'Legacy Shop', status: 'trial', expires_at: ipExpiry, city: 'Quetta', country: 'PK',
+  };
+  const r = await call('POST', '/api/saas/demo-request', {
+    productCode: 'PHM', ownerName: 'Legacy Owner', shopName: 'Legacy Shop', phone: '03001112222',
+    email: 'legacy@example.com', city: 'Quetta', adminUsername: 'admin', adminPassword: 'DummyPass#123',
+  }, GEO);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.status, 'trial_active');
+  assert.equal(r.json.trialGranted, true);
+  assert.equal(r.json.demoDomain, 'legacy-shop.pharmigo.mbasofthub.com');
+  assert.equal(r.json.expiresAt, ipExpiry.slice(0, 10), 'original IP trial expiry preserved, not a fresh 30d');
+});
+
+test('status: legacy pharma tenant resolves by exact domain and by pharmigo alias', async () => {
+  const exact = await call('GET', `/api/saas/status?domain=${DOMAIN}&product=PHM`);
+  assert.equal(exact.status, 200, JSON.stringify(exact.json));
+  assert.equal(exact.json.exists, true);
+  assert.equal(exact.json.domain, DOMAIN);
+  const alias = await call('GET', '/api/saas/status?domain=qa-pharmacy.pharmigo.mbasofthub.com&product=PHM');
+  assert.equal(alias.status, 200, JSON.stringify(alias.json));
+  assert.equal(alias.json.exists, true, 'pharmigo-base twin resolves the legacy tenant');
+  assert.equal(alias.json.domain, DOMAIN, 'stored legacy domain is canonical');
+  assert.notEqual(alias.json.status, 'not_found');
 });
 
 test('reissue-recovery-key: 401 without master secret', async () => {
