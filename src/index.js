@@ -7,7 +7,11 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { query, initSchema } from './db.js';
+import { query, initSchema, withTransaction } from './db.js';
+import {
+  runDailySnapshots, listSnapshots, restoreSnapshot, hasSnapshotsForDate,
+  pktDateString, pktHour, SNAPSHOT_STORES,
+} from './snapshots.js';
 import { mountDesktopAndAdminRoutes } from './desktop_licensing.js';
 import { mountSaasAiRoutes } from './saasAiCopilot.js';
 import { mountAnalyticsAndDemoRoutes } from './analytics_and_demos.js';
@@ -338,6 +342,7 @@ const otpRequestLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5, 
 const signupLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 10 });
 const licenseLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20 });
 const renewLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 10, keyFn: (req) => `${req.ip || ''}:${String(req.body?.domain || req.body?.tenant || req.query?.domain || '').toLowerCase()}` });
+const snapshotAdminLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 30 });
 const qrOrderLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 30 });
 
 function clientIp(req) {
@@ -1902,6 +1907,63 @@ app.post('/api/saas/admin/renew-requests/:id/reject', async (req, res) => {
   }
 });
 
+// ── Daily tenant snapshots (automatic backups) — master only ──────────────
+app.get('/api/saas/admin/snapshots', async (req, res) => {
+  if (!isMasterAuthorized(req)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
+  }
+  try {
+    const store = String(req.query.store || '').trim().toLowerCase();
+    const tenant = String(req.query.tenant || '').trim();
+    if (store && store !== 'platform' && !SNAPSHOT_STORES[store]) {
+      return res.status(400).json({ ok: false, error: `Unknown store: ${store}` });
+    }
+    const snapshots = await listSnapshots({ query, store, tenant, limit: req.query.limit });
+    return res.json({ ok: true, snapshots, count: snapshots.length });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/saas/admin/snapshots/run', snapshotAdminLimiter.middleware, async (req, res) => {
+  if (!isMasterAuthorized(req)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
+  }
+  try {
+    const summary = await runDailySnapshots({ query, now: new Date(), kind: 'manual' });
+    auditLog(query, req, 'snapshots_run', '', {
+      date: summary.date,
+      created: Object.values(summary.stores).reduce((n, s) => n + s.created, 0) + (summary.platform?.created ? 1 : 0),
+      pruned: summary.pruned,
+      errors: summary.errors.length,
+    }).catch(() => {});
+    return res.json({ ok: true, summary });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/saas/admin/snapshots/restore', snapshotAdminLimiter.middleware, async (req, res) => {
+  if (!isMasterAuthorized(req)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
+  }
+  try {
+    const snapshotId = parseInt(req.body?.snapshotId, 10);
+    if (!Number.isInteger(snapshotId) || snapshotId <= 0) {
+      return res.status(400).json({ ok: false, error: 'Valid snapshotId required' });
+    }
+    const out = await restoreSnapshot({ query, transact: withTransaction, snapshotId, now: new Date() });
+    if (!out.ok) return res.status(404).json(out);
+    auditLog(query, req, 'snapshot_restored', out.tenantId, {
+      snapshotId: out.snapshotId, store: out.store, snapshotDate: out.snapshotDate,
+      safetySnapshotId: out.safetySnapshotId, restoredTables: out.restoredTables, removedTables: out.removedTables,
+    }).catch(() => {});
+    return res.json(out);
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.post('/api/saas/admin/ip-trial/action', async (req, res) => {
   if (!isMasterAuthorized(req)) {
     return res.status(401).json({ ok: false, error: 'Unauthorized: Valid Master Secret required' });
@@ -3447,8 +3509,60 @@ app.get('/admin', (_req, res) => res.sendFile(path.join(adminPublicDir, 'index.h
 app.use('/admin', express.static(adminPublicDir));
 
 // Start Server
+// Daily snapshot scheduler: runs the backup once per PKT day at/after
+// 03:00 PKT (15-minute checks), and once shortly after boot when today's
+// daily snapshots are missing (e.g. the server was down at 03:00). The run
+// itself is idempotent per day, so restarts and overlaps are safe. Snapshot
+// failures are logged, never fatal.
+let snapshotRunInFlight = false;
+let snapshotLastRunDate = '';
+async function runSnapshotsGuarded(reason) {
+  if (snapshotRunInFlight) return;
+  snapshotRunInFlight = true;
+  try {
+    const summary = await runDailySnapshots({ query, now: new Date(), kind: 'daily' });
+    snapshotLastRunDate = summary.date;
+    const created = Object.values(summary.stores).reduce((n, s) => n + s.created, 0) + (summary.platform?.created ? 1 : 0);
+    console.log(`🗄️ Daily snapshots (${reason}) ${summary.date}: created=${created} pruned=${summary.pruned} errors=${summary.errors.length}`);
+    if (summary.errors.length) console.warn('Snapshot run errors:', summary.errors.slice(0, 10));
+  } catch (err) {
+    console.error('❌ Daily snapshot run failed:', err.message);
+  } finally {
+    snapshotRunInFlight = false;
+  }
+}
+function startSnapshotScheduler() {
+  const check = async () => {
+    try {
+      const now = new Date();
+      const today = pktDateString(now);
+      if (snapshotLastRunDate === today) return;
+      if (pktHour(now) >= 3) await runSnapshotsGuarded('scheduled 03:00 PKT');
+    } catch (err) {
+      console.error('Snapshot scheduler check failed:', err.message);
+    }
+  };
+  setInterval(check, 15 * 60 * 1000).unref?.();
+  // Boot catch-up: if today's daily snapshots are missing entirely, take
+  // them now instead of waiting for tomorrow's 03:00 window.
+  setTimeout(async () => {
+    try {
+      const today = pktDateString(new Date());
+      if (!(await hasSnapshotsForDate({ query, dateStr: today }))) {
+        await runSnapshotsGuarded('boot catch-up');
+      } else {
+        snapshotLastRunDate = today;
+      }
+      await check();
+    } catch (err) {
+      console.error('Snapshot boot check failed:', err.message);
+    }
+  }, 30 * 1000).unref?.();
+}
+
 async function start() {
   await initSchema();
+  startSnapshotScheduler();
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`=======================================================`);
     console.log(`🚀 PHARMIGO BACKEND SERVER RUNNING ON PORT ${PORT}`);
