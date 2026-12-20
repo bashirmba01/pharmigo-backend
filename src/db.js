@@ -648,6 +648,30 @@ export async function initSchema() {
     )
   `);
 
+  // --- Subscription renewal requests (tenant asks, master approves) ---
+  // A renewal request NEVER changes the subscription by itself: it sits
+  // 'pending' until the master approves after confirming payment out of
+  // band (JazzCash/Easypaisa reference in payment_ref).
+  await query(`
+    CREATE TABLE IF NOT EXISTS saas_renewal_requests (
+      id serial PRIMARY KEY,
+      domain text NOT NULL,
+      product_code text NOT NULL DEFAULT 'PHM',
+      months int NOT NULL,
+      payment_ref text NOT NULL DEFAULT '',
+      status text NOT NULL DEFAULT 'pending',
+      requested_by text NOT NULL DEFAULT '',
+      ip_address text NOT NULL DEFAULT '',
+      decided_by text NOT NULL DEFAULT '',
+      decided_at timestamptz,
+      new_expires_at timestamptz,
+      created_at timestamptz DEFAULT now(),
+      updated_at timestamptz DEFAULT now()
+    )
+  `);
+  await query(`CREATE INDEX IF NOT EXISTS idx_saas_renewal_status ON saas_renewal_requests (status, created_at DESC)`).catch(() => {});
+  await query(`CREATE INDEX IF NOT EXISTS idx_saas_renewal_domain ON saas_renewal_requests (domain, status)`).catch(() => {});
+
   // --- Tenant-composite uniqueness (Round 7): client-generated ids are only
   // unique within a tenant. Single-column PKs let one tenant's sync-batch
   // overwrite another tenant's rows via ON CONFLICT (id). Move to composite
