@@ -535,6 +535,10 @@
         <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-4z"/><path d="m9 12 2 2 4-4"/></svg><span>SaaS Approvals</span></span>
         <span id="navSaasPendingBadge" class="nav-badge warn">0</span>
       </button>
+      <button type="button" class="nav-btn" data-view="renewals">
+        <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span>Renewal Requests</span></span>
+        <span id="navRenewBadge" class="nav-badge warn">0</span>
+      </button>
       <button type="button" class="nav-btn" data-view="licenses">
         <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg><span>Desktop HWID (V2)</span></span>
         <span id="navLicenseBadge" class="nav-badge">0</span>
@@ -1070,6 +1074,39 @@
       </section>
 
       <!-- VIEW: DESKTOP HWID V2 (BA DUB / BA CLIP / PHARMIGO) -->
+      <section id="view-renewals" class="view-section hidden">
+        <div class="page-head">
+          <div>
+            <h2>Subscription Renewal Requests</h2>
+            <p>Tenant-submitted renewal requests (Shopigo · Pharmigo · School · Restaurant). Approve extends the tenant subscription by the requested months from max(now, current expiry); reject only marks the request rejected. Confirm payment (JazzCash / Easypaisa reference) before approving.</p>
+          </div>
+          <button type="button" id="btnRefreshRenewals" class="btn">Refresh</button>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div class="sub-tablist" role="tablist" aria-label="Renewal status filter" id="renewStatusTabs">
+              <button type="button" class="sub-tab" role="tab" aria-selected="true" data-renew-st="pending">Pending</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-renew-st="approved">Approved</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-renew-st="rejected">Rejected</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-renew-st="all">All</button>
+            </div>
+            <span id="renewMeta" class="kpi-sub">0 requests</span>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="tbl-renew-cap" class="table-wrapper">
+            <table>
+              <caption id="tbl-renew-cap" style="text-align:left;padding:8px 12px;color:var(--muted)">Renewal requests submitted from tenant portals</caption>
+              <thead>
+                <tr><th># / Requested</th><th>Tenant Domain</th><th>Client</th><th>Product</th><th>Months</th><th>Payment Reference</th><th>Current Expiry</th><th>Status</th><th>Decision</th></tr>
+              </thead>
+              <tbody id="tbodyRenewals"></tbody>
+            </table>
+          </div>
+          <div id="renewEmpty" class="kpi-sub" style="padding:12px">No renewal requests in this filter.</div>
+        </div>
+      </section>
+
       <section id="view-licenses" class="view-section hidden">
         <div class="page-head">
           <div>
@@ -1661,7 +1698,80 @@
         document.querySelectorAll('.view-section').forEach((sec) => {
           sec.classList.toggle('hidden', sec.id !== `view-${v}`);
         });
+        if (v === 'renewals') loadRenewals().catch(() => {});
       }
+
+      // ---- Renewal Requests (master review of /api/saas/renew-request) ----
+      let currentRenewStatus = 'pending';
+
+      async function loadRenewBadge() {
+        const badge = document.getElementById('navRenewBadge');
+        if (!badge) return;
+        const out = await apiFetch('/api/saas/admin/renew-requests?status=pending');
+        badge.textContent = String(out.count ?? (out.requests || []).length);
+      }
+
+      async function decideRenewal(id, action, row) {
+        const verb = action === 'approve' ? 'Approve' : 'Reject';
+        const ok = window.confirm(`${verb} renewal request #${id} for ${row.domain} (+${row.months} months)?${action === 'approve' ? ' This extends the tenant subscription immediately.' : ''}`);
+        if (!ok) return;
+        await apiFetch(`/api/saas/admin/renew-requests/${id}/${action}`, { method: 'POST', body: JSON.stringify({}) });
+        await loadRenewals();
+        await refreshAll().catch(() => {});
+      }
+
+      async function loadRenewals() {
+        const tb = document.getElementById('tbodyRenewals');
+        if (!tb) return;
+        const out = await apiFetch(`/api/saas/admin/renew-requests?status=${encodeURIComponent(currentRenewStatus)}`);
+        const rows = out.requests || [];
+        document.getElementById('renewMeta').textContent = `${rows.length} request(s) · ${currentRenewStatus}`;
+        document.getElementById('renewEmpty').style.display = rows.length ? 'none' : '';
+        tb.replaceChildren();
+        rows.forEach((r) => {
+          const tr = el('tr');
+          const thId = el('th', '', null);
+          thId.appendChild(el('div', '', `#${r.id}`));
+          thId.appendChild(el('div', 'tl-meta', fmtDateTime(r.createdAt)));
+          tr.appendChild(thId);
+          tr.appendChild(el('td', 'mono', r.domain || '-', 'Tenant Domain'));
+          tr.appendChild(el('td', '', r.clientName || '-', 'Client'));
+          const tdPr = el('td', '', null, 'Product'); tdPr.appendChild(el('span', 'tag tag-prod', r.productCode || '-')); tr.appendChild(tdPr);
+          tr.appendChild(el('td', 'mono', String(r.months ?? '-'), 'Months'));
+          tr.appendChild(el('td', 'mono', r.paymentRef || '-', 'Payment Reference'));
+          tr.appendChild(el('td', '', r.domainExpiresAt ? fmtDateTime(r.domainExpiresAt) : '-', 'Current Expiry'));
+          const tdSt = el('td', '', null, 'Status');
+          tdSt.appendChild(el('span', `tag tag-${r.status === 'pending' ? 'trial' : r.status === 'approved' ? 'active' : 'revoked'}`, r.status || '-'));
+          if (r.status === 'approved' && r.newExpiresAt) tdSt.appendChild(el('div', 'tl-meta', `→ ${fmtDateTime(r.newExpiresAt)}`));
+          tr.appendChild(tdSt);
+          const tdAct = el('td', '', null, 'Decision');
+          if (r.status === 'pending') {
+            const bApp = el('button', 'btn btn-sm btn-emerald', 'Approve');
+            bApp.type = 'button';
+            bApp.addEventListener('click', () => decideRenewal(r.id, 'approve', r).catch((e) => window.alert(e.message || 'Approve failed')));
+            const bRej = el('button', 'btn btn-sm', 'Reject');
+            bRej.type = 'button';
+            bRej.addEventListener('click', () => decideRenewal(r.id, 'reject', r).catch((e) => window.alert(e.message || 'Reject failed')));
+            const actRow = el('div', 'act-row');
+            actRow.append(bApp, bRej);
+            tdAct.appendChild(actRow);
+          } else {
+            tdAct.appendChild(el('span', 'tl-meta', r.decidedAt ? `${r.decidedBy || 'master'} · ${fmtDateTime(r.decidedAt)}` : '-'));
+          }
+          tr.appendChild(tdAct);
+          tb.appendChild(tr);
+        });
+        loadRenewBadge().catch(() => {});
+      }
+
+      document.querySelectorAll('#renewStatusTabs .sub-tab').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          document.querySelectorAll('#renewStatusTabs .sub-tab').forEach((t) => t.setAttribute('aria-selected', t === tab ? 'true' : 'false'));
+          currentRenewStatus = tab.dataset.renewSt || 'pending';
+          loadRenewals().catch(() => {});
+        });
+      });
+      document.getElementById('btnRefreshRenewals')?.addEventListener('click', () => loadRenewals().catch(() => {}));
 
       async function apiFetch(path, opts = {}) {
         const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
@@ -2461,6 +2571,7 @@
       }
 
       async function refreshAll() {
+        loadRenewBadge().catch(() => {});
         const product = document.getElementById('productFilter').value;
         const days = document.getElementById('daysRange').value;
         const q = document.getElementById('globalSearch').value.trim();
