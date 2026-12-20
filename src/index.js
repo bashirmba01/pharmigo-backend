@@ -19,6 +19,7 @@ import {
   computeDomainHash8 as computeDomainHash8Auth, computeSaasSignature as computeSaasSignatureAuth,
   buildSaasLicenseKey, verifySaasLicenseKey, saasSalt, LEGACY_SAAS_SALT,
   createTenantAuth, auditLog, hashOtp, refreshTenantToken,
+  phmEquivalentDomains, isEquivalentTenantDomain,
 } from './auth.js';
 
 const __filename_idx = fileURLToPath(import.meta.url);
@@ -580,7 +581,15 @@ app.get(['/api/license/cloud-status', '/api/license/check'], async (req, res) =>
   try {
     const domain = req.query.domain ? normalizeTenant(req.query.domain) : null;
     if (domain) {
-      const saasRes = await query(`SELECT * FROM saas_domains WHERE domain = $1 LIMIT 1`, [domain]);
+      let saasRes = await query(`SELECT * FROM saas_domains WHERE domain = $1 LIMIT 1`, [domain]);
+      if (saasRes.rows.length === 0) {
+        // Legacy pharma-base tenants resolve by their pharmigo-base twin.
+        for (const alias of phmEquivalentDomains(domain)) {
+          if (alias === domain) continue;
+          const aliasRes = await query(`SELECT * FROM saas_domains WHERE domain = $1 LIMIT 1`, [alias]).catch(() => ({ rows: [] }));
+          if (aliasRes.rows.length > 0) { saasRes = aliasRes; break; }
+        }
+      }
       if (saasRes.rows.length > 0) {
         const row = saasRes.rows[0];
         const evalRes = evaluateSaasRow(row);
@@ -629,13 +638,29 @@ app.get(['/api/license/cloud-status', '/api/license/check'], async (req, res) =>
 // 1. Public Portal Check + Live Heartbeat (Called by web/mobile SaaS clients on any device)
 async function handleSaasStatusOrHeartbeat(req, res) {
   try {
-    const domain = normalizeTenant(req.query.domain || req.query.tenant || req.body?.domain || req.headers['x-tenant-id']);
+    let domain = normalizeTenant(req.query.domain || req.query.tenant || req.body?.domain || req.headers['x-tenant-id']);
     const productCode = String(req.query.product || req.body?.productCode || req.body?.product || 'PHM').toUpperCase();
     const clientApp = String(req.query.app || req.body?.app || '').trim().slice(0, 64);
     const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
     const country = String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || 'PK').trim().toUpperCase().slice(0, 8);
 
     let result = await query(`SELECT * FROM saas_domains WHERE domain = $1`, [domain]);
+    if (result.rows.length === 0) {
+      // Pharmigo portal-host migration: a tenant minted on the legacy
+      // pharma base must still resolve when a client asks by its
+      // pharmigo-base twin (and vice versa). Exact match always wins;
+      // the alias is only a fallback, and the stored domain becomes
+      // canonical for the rest of the response.
+      for (const alias of phmEquivalentDomains(domain)) {
+        if (alias === domain) continue;
+        const aliasRes = await query(`SELECT * FROM saas_domains WHERE domain = $1`, [alias]).catch(() => ({ rows: [] }));
+        if (aliasRes.rows.length > 0) {
+          result = aliasRes;
+          domain = aliasRes.rows[0].domain;
+          break;
+        }
+      }
+    }
     const nowMs = Date.now();
     let shouldLogHeartbeat = false;
     let eventName = 'saas_heartbeat';
@@ -649,7 +674,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
       // Unknown tenant: explicit not-found. Never auto-register (that minted
       // branded portals for fake slugs and caused duplicate-slug signups).
       const demoCheck = await query(
-        `SELECT id FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 LIMIT 1`, [domain.toLowerCase()]
+        `SELECT id FROM mba_demo_requests WHERE LOWER(demo_domain) = ANY($1::text[]) LIMIT 1`, [phmEquivalentDomains(domain)]
       ).catch(() => ({ rows: [] }));
       if (demoCheck.rows.length === 0) {
         auditLog(query, req, 'saas_portal_unknown', domain, { productCode }).catch(() => {});
@@ -804,7 +829,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
       ]);
       const claimedDom = String(ipRow.domain || '').toLowerCase();
       const reqDom = String(domain || '').toLowerCase();
-      const sameClaimedDomain = !claimedDom || claimedDom === reqDom || sharedRootHosts.has(reqDom);
+      const sameClaimedDomain = !claimedDom || isEquivalentTenantDomain(claimedDom, reqDom) || sharedRootHosts.has(reqDom);
       // Update live telemetry & auto-mark expired if needed (preserve original claimed shop domain!)
       const nextStatus = ipRow.status === 'trial' && ipEval.status === 'expired' ? 'expired' : ipRow.status;
       await query(
@@ -952,7 +977,16 @@ app.post('/api/saas/start-trial', signupLimiter.middleware, async (req, res) => 
     const userAgent = String(req.headers['user-agent'] || '').slice(0, 200);
     const geo = await resolveGeoForIp(ipAddr, req);
     const country = geo.country || 'PK';
-    const existing = await query(`SELECT * FROM saas_domains WHERE domain = $1`, [domain]);
+    let existing = await query(`SELECT * FROM saas_domains WHERE domain = $1`, [domain]);
+    if (existing.rows.length === 0) {
+      // Legacy pharma-base tenant: resolve by its pharmigo-base twin so a
+      // trial is never re-minted for the same shop under the new base.
+      for (const alias of phmEquivalentDomains(domain)) {
+        if (alias === domain) continue;
+        const aliasRes = await query(`SELECT * FROM saas_domains WHERE domain = $1`, [alias]).catch(() => ({ rows: [] }));
+        if (aliasRes.rows.length > 0) { existing = aliasRes; break; }
+      }
+    }
 
     if (existing.rows.length > 0) {
       const row = existing.rows[0];
@@ -995,7 +1029,7 @@ app.post('/api/saas/start-trial', signupLimiter.middleware, async (req, res) => 
       ]);
       const claimedDom = String(ipRow.domain || '').toLowerCase();
       const reqDom = String(domain || '').toLowerCase();
-      if (claimedDom && claimedDom !== reqDom && !sharedRootHosts.has(reqDom)) {
+      if (claimedDom && !isEquivalentTenantDomain(claimedDom, reqDom) && !sharedRootHosts.has(reqDom)) {
         const evalClaimed = evaluateIpTrialRow(ipRow);
         return res.status(403).json({
           ok: false,
