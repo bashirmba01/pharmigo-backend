@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
-import { createRateLimiter, decideSlugAction, buildSaasLicenseKey, hashTenantSecret } from './auth.js';
+import { createRateLimiter, decideSlugAction, buildSaasLicenseKey, hashTenantSecret, isEquivalentTenantDomain, tenantDomainSlug } from './auth.js';
 
 const VISITOR_GEO_CACHE = new Map();
 
@@ -213,11 +213,56 @@ function slugifyShopName(rawShop) {
 }
 
 const ERP_PORTAL_HOSTS = {
-  PHM: 'pharma.mbasofthub.com',
+  // Pharmigo tenants mint under pharmigo.mbasofthub.com. The legacy
+  // pharma.mbasofthub.com host 301-redirects there (query string kept);
+  // tenants minted before the migration keep their <slug>.pharma... domain
+  // and are matched across both bases (see LEGACY_PORTAL_BASES).
+  PHM: 'pharmigo.mbasofthub.com',
   SCH: 'school.mbasofthub.com',
   RES: 'restaurant.mbasofthub.com',
   SHP: 'shopigo.mbasofthub.com',
 };
+
+// Retired portal bases whose existing tenants must still resolve. Signup
+// lookups match a slug across the current base AND these legacy bases so a
+// returning legacy customer reuses their tenant instead of minting a
+// duplicate under the new base.
+const LEGACY_PORTAL_BASES = {
+  PHM: ['pharma.mbasofthub.com'],
+};
+
+function portalBasesFor(productCode) {
+  const code = String(productCode || 'PHM').toUpperCase();
+  return [ERP_PORTAL_HOSTS[code] || ERP_PORTAL_HOSTS.PHM, ...(LEGACY_PORTAL_BASES[code] || [])];
+}
+
+function candidateDomainsForSlug(slug, productCode) {
+  return portalBasesFor(productCode).map((base) => normalizeDemoDomain(`${slug}.${base}`));
+}
+
+function portalUrlFor(portalHost, domain) {
+  return `https://${portalHost}/?tenant=${encodeURIComponent(domain)}`;
+}
+
+// Stored demo_urls for legacy tenants point at the retired host; the
+// Cloudflare redirect makes them work, but responses should hand out the
+// canonical current-host URL (legacy tenant param preserved — the app
+// accepts it) so customers never depend on the redirect.
+function canonicalPortalUrl(storedUrl, domain, productCode) {
+  const portalHost = ERP_PORTAL_HOSTS[String(productCode || 'PHM').toUpperCase()] || ERP_PORTAL_HOSTS.PHM;
+  const fallback = portalUrlFor(portalHost, domain);
+  const raw = String(storedUrl || '').trim();
+  if (!raw) return fallback;
+  try {
+    const u = new URL(raw);
+    if (portalBasesFor(productCode).includes(u.hostname.toLowerCase())) {
+      return portalUrlFor(portalHost, domain);
+    }
+    return raw;
+  } catch {
+    return fallback;
+  }
+}
 
 function resolveClientIp(req) {
   return String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '')
@@ -384,22 +429,40 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
       // Single-slug rule: reuse the slug when the existing domain row is an
       // auto-registered placeholder or the same owner (phone) claimed it.
       // A -xxxx suffix is minted only on a genuine collision with another shop.
-      let shopSlug = slugifyShopName(shopName);
-      let demoDomain = normalizeDemoDomain(`${shopSlug}.${portalHost}`);
-      const existingDom = await query(`SELECT domain, client_name, status, notes FROM saas_domains WHERE domain = $1 LIMIT 1`, [demoDomain]);
-      const existingReq = await query(
-        `SELECT id, request_code, recovery_key_hash, phone, demo_domain, demo_url, status, trial_expires_at FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
-        [demoDomain.toLowerCase()]
-      ).catch(() => ({ rows: [] }));
-      const slugDecision = decideSlugAction({
-        existingDomain: existingDom.rows[0] || null,
-        existingRequest: existingReq.rows[0] || null,
-        phone,
-        defaultClientName: typeof defaultClientNameForProduct === 'function' ? defaultClientNameForProduct(demoDomain, productCode) : '',
-      });
-      if (slugDecision.action === 'reuse_existing_request') {
+      // The lookup matches the slug across the current portal base AND any
+      // legacy base (Pharmigo: pharmigo + retired pharma), so a tenant
+      // minted before the host migration is found and reused instead of a
+      // duplicate being minted under the new base.
+      const lookupSlug = async (slug) => {
+        const candidates = candidateDomainsForSlug(slug, productCode);
+        const preferred = normalizeDemoDomain(`${slug}.${portalHost}`);
+        const dom = await query(
+          `SELECT domain, client_name, status, notes FROM saas_domains
+            WHERE LOWER(domain) = ANY($1::text[])
+            ORDER BY (LOWER(domain) = $2) DESC, updated_at DESC LIMIT 1`,
+          [candidates, preferred]
+        );
+        const reqRow = await query(
+          `SELECT id, request_code, recovery_key_hash, phone, demo_domain, demo_url, status, trial_expires_at FROM mba_demo_requests
+            WHERE LOWER(demo_domain) = ANY($1::text[])
+            ORDER BY (LOWER(demo_domain) = $2) DESC, created_at DESC LIMIT 1`,
+          [candidates, preferred]
+        ).catch(() => ({ rows: [] }));
+        const decision = decideSlugAction({
+          existingDomain: dom.rows[0] || null,
+          existingRequest: reqRow.rows[0] || null,
+          phone,
+          defaultClientName: typeof defaultClientNameForProduct === 'function' ? defaultClientNameForProduct(preferred, productCode) : '',
+        });
+        return { existingDomain: dom.rows[0] || null, existingRequest: reqRow.rows[0] || null, decision };
+      };
+
+      const reuseExistingResponse = (prev) => {
         // Idempotent repeat signup: never overwrite the existing password.
-        const prev = existingReq.rows[0];
+        // The tenant keeps its stored domain (a legacy pharma-domain tenant
+        // stays on that domain); only the handed-out URL is canonicalized
+        // to the current portal host.
+        const existingDomain = normalizeDemoDomain(prev.demo_domain);
         return res.json({
           ok: true,
           alreadyRegistered: true,
@@ -417,20 +480,38 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
           recoveryKeyAvailable: Boolean(prev.recovery_key_hash),
           productCode,
           shopName,
-          shopSlug,
-          demoDomain,
-          demoUrl: prev.demo_url || `https://${portalHost}/?tenant=${encodeURIComponent(demoDomain)}`,
+          shopSlug: tenantDomainSlug(existingDomain),
+          demoDomain: existingDomain,
+          demoUrl: canonicalPortalUrl(prev.demo_url, existingDomain, productCode),
           trialGranted: prev.status === 'trial_active',
           trialAlreadyUsed: true,
           expiresAt: prev.trial_expires_at ? String(prev.trial_expires_at).slice(0, 10) : null,
           adminUsername: customUser,
           message: `Your portal for "${shopName}" already exists. Login with your password, or use Forgot Password with your Recovery Key.`,
         });
+      };
+
+      const baseSlug = slugifyShopName(shopName);
+      let shopSlug = baseSlug;
+      let demoDomain = normalizeDemoDomain(`${shopSlug}.${portalHost}`);
+      let slugLookup = await lookupSlug(shopSlug);
+      if (slugLookup.decision.action === 'reuse_existing_request') {
+        return reuseExistingResponse(slugLookup.existingRequest);
       }
-      if (slugDecision.action === 'suffix_collision') {
+      if (slugLookup.decision.action === 'suffix_collision') {
         const suffix = crypto.createHash('sha1').update(`${shopName}|${phone}`).digest('hex').slice(0, 4);
-        shopSlug = `${shopSlug.slice(0, 27)}-${suffix}`;
-        demoDomain = normalizeDemoDomain(`${shopSlug}.${portalHost}`);
+        // Re-check the suffixed slug across bases too: the same owner may
+        // already hold the suffixed tenant (possibly on the legacy base),
+        // and a further collision gets one more numeric suffix.
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+          shopSlug = attempt === 1 ? `${baseSlug.slice(0, 27)}-${suffix}` : `${baseSlug.slice(0, 25)}-${suffix}-${attempt}`;
+          demoDomain = normalizeDemoDomain(`${shopSlug}.${portalHost}`);
+          slugLookup = await lookupSlug(shopSlug);
+          if (slugLookup.decision.action === 'reuse_existing_request') {
+            return reuseExistingResponse(slugLookup.existingRequest);
+          }
+          if (slugLookup.decision.action !== 'suffix_collision') break;
+        }
       }
 
 function hashSecret(domain, secret) {
@@ -497,8 +578,12 @@ function hashSecret(domain, secret) {
         daysRemaining = Math.max(0, Number(ipEval.daysRemaining || 0));
         expiresAt = ipEval.expiresAt || null;
         existingTrialDomain = String(ipRow.domain || '').trim();
-        existingTrialUrl = existingTrialDomain ? `https://${portalHost}/?tenant=${encodeURIComponent(existingTrialDomain)}` : '';
-        const isSameClaimedShop = !existingTrialDomain || existingTrialDomain.toLowerCase() === demoDomain.toLowerCase();
+        existingTrialUrl = existingTrialDomain ? portalUrlFor(portalHost, existingTrialDomain) : '';
+        // Same shop across portal bases: an IP trial claimed on the legacy
+        // pharma base is the same tenant as its pharmigo-base twin, so the
+        // returning owner keeps the original trial window instead of being
+        // treated as a second shop.
+        const isSameClaimedShop = !existingTrialDomain || isEquivalentTenantDomain(existingTrialDomain, demoDomain);
 
         if (!ipEval.isLocked && ipRow.status === 'trial' && isSameClaimedShop) {
           // Returning to the SAME shop claimed under this IP's single trial window (preserve original expiry!)
@@ -529,7 +614,7 @@ function hashSecret(domain, secret) {
         }
       }
 
-      const demoUrl = `https://${portalHost}/?tenant=${encodeURIComponent(demoDomain)}`;
+      const demoUrl = portalUrlFor(portalHost, demoDomain);
 
       const reqCode = `REQ-${productCode}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
       const insReq = await query(
@@ -888,7 +973,7 @@ function hashSecret(domain, secret) {
       if (action === 'reissue_recovery_key') {
         const recoveryKey = await mintRecoveryKey();
         return res.json({
-          ok: true, recoveryKey, demoUrl: row.demo_url,
+          ok: true, recoveryKey, demoUrl: canonicalPortalUrl(row.demo_url, row.demo_domain, row.product_code),
           message: `New Recovery Key issued for "${row.shop_name}". Share it with the owner once — it will not be shown again.`,
         });
       }
@@ -910,7 +995,7 @@ function hashSecret(domain, secret) {
         // the key minted at signup was never shown to anyone — deliver a
         // fresh one at approval so the owner actually receives a key.
         const recoveryKey = await mintRecoveryKey();
-        return res.json({ ok: true, message: result.message, demoUrl: row.demo_url, recoveryKey });
+        return res.json({ ok: true, message: result.message, demoUrl: canonicalPortalUrl(row.demo_url, row.demo_domain, row.product_code), recoveryKey });
       }
 
       if (action === 'issue_key') {
@@ -930,7 +1015,7 @@ function hashSecret(domain, secret) {
           `UPDATE mba_demo_requests SET status = 'converted', trial_expires_at = $2, admin_notes = $3, updated_at = now() WHERE id = $1`,
           [row.id, result.record?.expires_at || null, `Key: ${result.licenseKey}`]
         );
-        return res.json({ ok: true, licenseKey: result.licenseKey, demoUrl: row.demo_url, record: result.record, message: result.message });
+        return res.json({ ok: true, licenseKey: result.licenseKey, demoUrl: canonicalPortalUrl(row.demo_url, row.demo_domain, row.product_code), record: result.record, message: result.message });
       }
 
       if (action === 'revoke') {
