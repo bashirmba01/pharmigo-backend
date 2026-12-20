@@ -539,6 +539,10 @@
         <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span>Renewal Requests</span></span>
         <span id="navRenewBadge" class="nav-badge warn">0</span>
       </button>
+      <button type="button" class="nav-btn" data-view="backups">
+        <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg><span>Backups</span></span>
+        <span id="navBackupBadge" class="nav-badge">0</span>
+      </button>
       <button type="button" class="nav-btn" data-view="licenses">
         <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg><span>Desktop HWID (V2)</span></span>
         <span id="navLicenseBadge" class="nav-badge">0</span>
@@ -1104,6 +1108,42 @@
             </table>
           </div>
           <div id="renewEmpty" class="kpi-sub" style="padding:12px">No renewal requests in this filter.</div>
+        </div>
+      </section>
+
+      <!-- VIEW: DAILY BACKUPS (TENANT SNAPSHOTS) -->
+      <section id="view-backups" class="view-section hidden">
+        <div class="page-head">
+          <div>
+            <h2>Daily Backups — Tenant Snapshots</h2>
+            <p>Automatic snapshot of every tenant's cloud data (School · Pharmigo · Restaurant · Shopigo) plus the platform registry, taken daily at 03:00 PKT and kept for 30 days. Restoring replaces the tenant's current cloud data with the snapshot; a safety snapshot of the current state is always taken first, so a restore can itself be undone.</p>
+          </div>
+          <button type="button" id="btnRunBackup" class="btn btn-primary">Run backup now</button>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div class="sub-tablist" role="tablist" aria-label="Backup store filter" id="backupStoreTabs">
+              <button type="button" class="sub-tab" role="tab" aria-selected="true" data-backup-store="">All</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-backup-store="school">School</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-backup-store="pharmigo">Pharmigo</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-backup-store="restaurant">Restaurant</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-backup-store="shopigo">Shopigo</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-backup-store="platform">Platform</button>
+            </div>
+            <span id="backupMeta" class="kpi-sub">0 snapshots</span>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="tbl-backup-cap" class="table-wrapper">
+            <table>
+              <caption id="tbl-backup-cap" style="text-align:left;padding:8px 12px;color:var(--muted)">Tenant data snapshots (newest first)</caption>
+              <thead>
+                <tr><th># / Taken</th><th>Store</th><th>Tenant</th><th>Snapshot Date</th><th>Kind</th><th>Tables</th><th>Size</th><th>Action</th></tr>
+              </thead>
+              <tbody id="tbodyBackups"></tbody>
+            </table>
+          </div>
+          <div id="backupEmpty" class="kpi-sub" style="padding:12px">No snapshots yet. The first automatic backup runs at 03:00 PKT, or press "Run backup now".</div>
         </div>
       </section>
 
@@ -1699,6 +1739,7 @@
           sec.classList.toggle('hidden', sec.id !== `view-${v}`);
         });
         if (v === 'renewals') loadRenewals().catch(() => {});
+        if (v === 'backups') loadBackups().catch(() => {});
       }
 
       // ---- Renewal Requests (master review of /api/saas/renew-request) ----
@@ -1772,6 +1813,87 @@
         });
       });
       document.getElementById('btnRefreshRenewals')?.addEventListener('click', () => loadRenewals().catch(() => {}));
+
+      // ---- Daily Backups (tenant snapshots) ----
+      let currentBackupStore = '';
+
+      function fmtBytes(n) {
+        const v = Number(n) || 0;
+        if (v < 1024) return `${v} B`;
+        if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+        return `${(v / (1024 * 1024)).toFixed(2)} MB`;
+      }
+
+      async function loadBackups() {
+        const tb = document.getElementById('tbodyBackups');
+        if (!tb) return;
+        const qs = currentBackupStore ? `?store=${encodeURIComponent(currentBackupStore)}` : '';
+        const out = await apiFetch(`/api/saas/admin/snapshots${qs}`);
+        const rows = out.snapshots || [];
+        document.getElementById('backupMeta').textContent = `${rows.length} snapshot(s)${currentBackupStore ? ` · ${currentBackupStore}` : ''}`;
+        document.getElementById('backupEmpty').style.display = rows.length ? 'none' : '';
+        const badge = document.getElementById('navBackupBadge');
+        if (badge && !currentBackupStore) badge.textContent = String(rows.length);
+        tb.replaceChildren();
+        rows.forEach((r) => {
+          const tr = el('tr');
+          const thId = el('th', '', null);
+          thId.appendChild(el('div', '', `#${r.id}`));
+          thId.appendChild(el('div', 'tl-meta', fmtDateTime(r.createdAt)));
+          tr.appendChild(thId);
+          const tdStore = el('td', '', null, 'Store'); tdStore.appendChild(el('span', 'tag tag-prod', r.store || '-')); tr.appendChild(tdStore);
+          tr.appendChild(el('td', 'mono', r.tenantId || '-', 'Tenant'));
+          tr.appendChild(el('td', 'mono', r.snapshotDate || '-', 'Snapshot Date'));
+          const tdKind = el('td', '', null, 'Kind');
+          tdKind.appendChild(el('span', `tag tag-${r.kind === 'daily' ? 'active' : r.kind === 'pre-restore' ? 'trial' : 'prod'}`, r.kind || '-'));
+          tr.appendChild(tdKind);
+          tr.appendChild(el('td', 'mono', String(r.tableCount ?? '-'), 'Tables'));
+          tr.appendChild(el('td', 'mono', fmtBytes(r.sizeBytes), 'Size'));
+          const tdAct = el('td', '', null, 'Action');
+          const bRestore = el('button', 'btn btn-sm', 'Restore');
+          bRestore.type = 'button';
+          bRestore.addEventListener('click', () => restoreBackup(r).catch((e) => window.alert(e.message || 'Restore failed')));
+          tdAct.appendChild(bRestore);
+          tr.appendChild(tdAct);
+          tb.appendChild(tr);
+        });
+      }
+
+      async function restoreBackup(r) {
+        const target = r.store === 'platform' ? 'the platform registry (domains, demo requests, licenses)' : `${r.tenantId} (${r.store})`;
+        const ok = window.confirm(
+          `Restore snapshot #${r.id} (${r.snapshotDate}) for ${target}?\n\n` +
+          `This REPLACES the current cloud data with the snapshot's data. ` +
+          `A safety snapshot of the current state is taken first, so this restore can be undone from the Backups list.`
+        );
+        if (!ok) return;
+        const out = await apiFetch('/api/saas/admin/snapshots/restore', { method: 'POST', body: JSON.stringify({ snapshotId: r.id }) });
+        window.alert(`Restored snapshot #${out.snapshotId}: ${out.restoredTables} table(s) restored, ${out.removedTables} removed. Safety snapshot #${out.safetySnapshotId} holds the previous state.`);
+        await loadBackups();
+      }
+
+      document.querySelectorAll('#backupStoreTabs .sub-tab').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          document.querySelectorAll('#backupStoreTabs .sub-tab').forEach((t) => t.setAttribute('aria-selected', t === tab ? 'true' : 'false'));
+          currentBackupStore = tab.dataset.backupStore || '';
+          loadBackups().catch(() => {});
+        });
+      });
+      document.getElementById('btnRunBackup')?.addEventListener('click', async () => {
+        const btn = document.getElementById('btnRunBackup');
+        btn.disabled = true;
+        try {
+          const out = await apiFetch('/api/saas/admin/snapshots/run', { method: 'POST', body: JSON.stringify({}) });
+          const s = out.summary || {};
+          const created = Object.values(s.stores || {}).reduce((n, x) => n + (x.created || 0), 0) + (s.platform?.created ? 1 : 0);
+          window.alert(`Backup run complete for ${s.date}: ${created} snapshot(s) created, ${s.pruned || 0} old snapshot(s) pruned.${(s.errors || []).length ? `\nErrors: ${s.errors.join('; ')}` : ''}`);
+          await loadBackups();
+        } catch (e) {
+          window.alert(e.message || 'Backup run failed');
+        } finally {
+          btn.disabled = false;
+        }
+      });
 
       async function apiFetch(path, opts = {}) {
         const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
