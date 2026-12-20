@@ -3,6 +3,7 @@ import 'dotenv/config';
 import pg from 'pg';
 import { initDesktopLicensingSchema } from './desktop_licensing.js';
 import { initAnalyticsAndDemoSchema } from './analytics_and_demos.js';
+import { TENANT_SNAPSHOTS_SQL, TENANT_SNAPSHOTS_INDEX_SQL } from './snapshots.js';
 const { Pool } = pg;
 
 if (!process.env.DATABASE_URL && process.env.NODE_ENV !== 'test') {
@@ -27,6 +28,34 @@ export async function query(sql, params = []) {
   const client = await pool.connect();
   try {
     return await client.query(sql, params);
+  } finally {
+    client.release();
+  }
+}
+
+// Run fn(q) inside a single transaction on one pooled client. In tests the
+// query override (single in-memory connection) receives BEGIN/COMMIT.
+export async function withTransaction(fn) {
+  if (queryOverride) {
+    await queryOverride('BEGIN');
+    try {
+      const out = await fn((sql, params = []) => queryOverride(sql, params));
+      await queryOverride('COMMIT');
+      return out;
+    } catch (err) {
+      await queryOverride('ROLLBACK').catch(() => {});
+      throw err;
+    }
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const out = await fn((sql, params = []) => client.query(sql, params));
+    await client.query('COMMIT');
+    return out;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
   } finally {
     client.release();
   }
@@ -671,6 +700,13 @@ export async function initSchema() {
   `);
   await query(`CREATE INDEX IF NOT EXISTS idx_saas_renewal_status ON saas_renewal_requests (status, created_at DESC)`).catch(() => {});
   await query(`CREATE INDEX IF NOT EXISTS idx_saas_renewal_domain ON saas_renewal_requests (domain, status)`).catch(() => {});
+
+  // --- Daily tenant snapshots (automatic backups, 30-day history) ---
+  // One row per (store, tenant, PKT day, kind); 'tables' holds the tenant's
+  // full sync-store state (table_key -> data) or, for store='platform', the
+  // SaaS registry/license tables (table name -> rows). Engine: src/snapshots.js.
+  await query(TENANT_SNAPSHOTS_SQL);
+  await query(TENANT_SNAPSHOTS_INDEX_SQL).catch(() => {});
 
   // --- Tenant-composite uniqueness (Round 7): client-generated ids are only
   // unique within a tenant. Single-column PKs let one tenant's sync-batch
