@@ -401,6 +401,39 @@ export function decideSlugAction({ existingDomain, existingRequest, phone, defau
   return { action: 'suffix_collision' };
 }
 
+// ── Pharmigo portal-host alias (pharma -> pharmigo migration) ──────────────
+// New Pharmigo tenants mint under pharmigo.mbasofthub.com; tenants created
+// before the migration live under <slug>.pharma.mbasofthub.com. The two
+// bases are aliases for the SAME tenant slug: signup lookups, IP-trial
+// same-shop checks and status resolution must match across both, or a
+// returning legacy customer would be minted a duplicate tenant/trial.
+// Non-Pharmigo domains have no alias (exact match only).
+export const PHM_PORTAL_BASES = ['pharmigo.mbasofthub.com', 'pharma.mbasofthub.com'];
+
+export function normalizeTenantDomainLoose(raw) {
+  return String(raw || '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0].split(':')[0].trim();
+}
+
+export function tenantDomainSlug(domain) {
+  return normalizeTenantDomainLoose(domain).split('.')[0] || '';
+}
+
+export function phmEquivalentDomains(domain) {
+  const d = normalizeTenantDomainLoose(domain);
+  const slug = tenantDomainSlug(d);
+  const base = d.slice(slug.length + 1);
+  if (!slug || !PHM_PORTAL_BASES.includes(base)) return d ? [d] : [];
+  return PHM_PORTAL_BASES.map((b) => `${slug}.${b}`);
+}
+
+export function isEquivalentTenantDomain(a, b) {
+  const da = normalizeTenantDomainLoose(a);
+  const db = normalizeTenantDomainLoose(b);
+  if (!da || !db) return false;
+  if (da === db) return true;
+  return phmEquivalentDomains(da).includes(db);
+}
+
 export function hashOtp(domain, email, otp) {
   return crypto.createHash('sha256').update(`${String(domain).toLowerCase()}:${String(email).toLowerCase()}:${otp}`).digest('hex');
 }
