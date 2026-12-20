@@ -7,6 +7,7 @@ import {
   hashTenantSecret, verifyTenantSecret,
   buildSaasLicenseKey, verifySaasLicenseKey, computeDomainHash8, computeSaasSignature, LEGACY_SAAS_SALT,
   createTenantAuth, decideSlugAction, hashOtp,
+  phmEquivalentDomains, isEquivalentTenantDomain, tenantDomainSlug,
 } from '../src/auth.js';
 
 const normalizeTenant = (raw) => {
@@ -161,6 +162,23 @@ test('slug decision: placeholder reuse, same-owner idempotent, real collision su
     existingDomain: { status: 'active', client_name: 'Someone Else School' },
     existingRequest: { phone: '03999999999' }, phone: '03001234567', defaultClientName: def,
   }).action, 'suffix_collision');
+});
+
+test('phm portal-host alias: pharma/pharmigo bases are the same tenant, others exact only', () => {
+  assert.deepEqual(phmEquivalentDomains('qa-pharmacy.pharma.mbasofthub.com'), [
+    'qa-pharmacy.pharmigo.mbasofthub.com', 'qa-pharmacy.pharma.mbasofthub.com',
+  ]);
+  assert.deepEqual(phmEquivalentDomains('qa-pharmacy.pharmigo.mbasofthub.com'), [
+    'qa-pharmacy.pharmigo.mbasofthub.com', 'qa-pharmacy.pharma.mbasofthub.com',
+  ]);
+  assert.equal(isEquivalentTenantDomain('qa-pharmacy.pharma.mbasofthub.com', 'qa-pharmacy.pharmigo.mbasofthub.com'), true);
+  assert.equal(isEquivalentTenantDomain('https://QA-Pharmacy.Pharma.Mbasofthub.com/', 'qa-pharmacy.pharmigo.mbasofthub.com'), true);
+  assert.equal(isEquivalentTenantDomain('qa-pharmacy.pharma.mbasofthub.com', 'other.pharmigo.mbasofthub.com'), false);
+  // Non-Pharmigo products never alias across bases.
+  assert.equal(isEquivalentTenantDomain('qa-pharmacy.school.mbasofthub.com', 'qa-pharmacy.pharmigo.mbasofthub.com'), false);
+  assert.deepEqual(phmEquivalentDomains('qa-school.school.mbasofthub.com'), ['qa-school.school.mbasofthub.com']);
+  assert.equal(tenantDomainSlug('qa-pharmacy.pharma.mbasofthub.com'), 'qa-pharmacy');
+  assert.equal(isEquivalentTenantDomain('', 'qa-pharmacy.pharmigo.mbasofthub.com'), false);
 });
 
 test('otp hash is domain+email bound', () => {
