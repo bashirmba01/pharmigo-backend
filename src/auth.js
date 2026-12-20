@@ -344,6 +344,34 @@ export function createTenantAuth({ query, jwtSecret, normalizeTenant, allowLegac
   return { requireTenantDomain, requireUser, resolveAuth };
 }
 
+// ── Tenant token refresh ────────────────────────────────────────────────────
+// Clients (Restaurant/Shopigo/Pharmigo web) obtain a tenant_session JWT at
+// owner login (/api/saas/verify-tenant-login). That token expires (30d), and
+// PIN-only devices never re-run the password login, so sync died with 401
+// forever. This exchange lets a client trade a still-valid tenant token OR
+// the tenant's stored license key (both already accepted by resolveAuth)
+// for a fresh tenant token — no password needed. An expired JWT alone is
+// NOT enough: resolveAuth rejects it, so a stolen expired token stays dead
+// unless the caller also holds the license key or logs in again.
+export async function refreshTenantToken(req, requestedDomain, { resolveAuth, signToken }) {
+  const domain = String(requestedDomain || '').trim().toLowerCase();
+  if (!domain) return { ok: false, status: 400, error: 'Tenant domain required' };
+  const r = await resolveAuth(req, domain);
+  if (!r.ok) return { ok: false, status: r.status || 401, error: r.error || 'Unauthorized' };
+  if (r.auth.kind === 'user') {
+    return { ok: false, status: 403, error: 'Forbidden: user token cannot mint tenant token' };
+  }
+  const authDomain = r.auth.domain || domain;
+  const tenantToken = signToken({
+    purpose: 'tenant_session',
+    domain: authDomain,
+    tenant: authDomain,
+    user: r.auth.user || 'admin',
+    role: r.auth.role || 'admin',
+  });
+  return { ok: true, status: 200, tenantToken, domain: authDomain, via: r.auth.kind };
+}
+
 // ── Audit log ───────────────────────────────────────────────────────────────
 export async function auditLog(query, req, eventType, domain, details = {}) {
   try {
