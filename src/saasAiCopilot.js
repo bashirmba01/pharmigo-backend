@@ -1,6 +1,6 @@
 /**
  * MBA SoftHub Unified Cloud SaaS AI Copilot Router
- * Powers School, Pharmigo, Restaurant/Hotel, and Shopigo web portals on api.mbasofthub.com.
+ * Powers School, Pharmigo, Restaurant/Hotel, Shopigo, and Humraz Rice web portals on api.mbasofthub.com.
  * Features:
  *  - Per-tenant API key vault (Gemini, Groq, OpenAI, OpenRouter, Anthropic, Tavily, GNews) — masked on read
  *  - Live News & Research RSS aggregator (Pakistan, World, Business, Urdu, Tech + topic search)
@@ -750,8 +750,8 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant, requireTenant, 
     ? requireTenant((req) => req.body?.tenant || req.query?.tenant || req.query?.domain || req.headers['x-tenant-id'] || `${normProductSafe(req)}.mbasofthub.com`)
     : (req, res, next) => next();
   function normProductSafe(req) {
-    const p = String(req.body?.product || req.query?.product || 'school').trim().toLowerCase();
-    return ['school', 'pharmigo', 'restaurant', 'shopigo'].includes(p) ? p : 'school';
+    const p = String(req.body?.product || req.query?.product || 'school').trim().toLowerCase().replace(/^rice$/, 'humraz');
+    return ['school', 'pharmigo', 'restaurant', 'shopigo', 'humraz'].includes(p) ? p : 'school';
   }
   let tableReady = false;
 
@@ -777,8 +777,8 @@ export function mountSaasAiRoutes(app, { query, normalizeTenant, requireTenant, 
   }
 
   function normProduct(raw) {
-    const p = String(raw || 'school').trim().toLowerCase();
-    return ['school', 'pharmigo', 'restaurant', 'shopigo'].includes(p) ? p : 'school';
+    const p = String(raw || 'school').trim().toLowerCase().replace(/^rice$/, 'humraz');
+    return ['school', 'pharmigo', 'restaurant', 'shopigo', 'humraz'].includes(p) ? p : 'school';
   }
 
   function resolveTen(req, prod) {
