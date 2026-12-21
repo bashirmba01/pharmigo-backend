@@ -15,7 +15,12 @@
 // Tenant identity on this backend is the tenant domain
 // (saas_domains.domain); device rows key on (domain, device_id).
 
-export const DEVICE_APPROVAL_EPOCH = '2026-12-21T00:00:00.000Z';
+// Deploy moment of the approval system (backend PR #11 merged
+// 2026-12-21 17:51 UTC). Tenants created before this instant are
+// "existing" and grandfathered OFF; tenants created after it start
+// with approval ON. (Midnight would wrongly catch same-day tenants
+// created before the deploy, e.g. the owner's testing tenant.)
+export const DEVICE_APPROVAL_EPOCH = '2026-12-21T17:55:00.000Z';
 export const DEFAULT_DEVICE_LIMIT = 2;
 
 const DESKTOP_PLATFORMS = new Set(['windows', 'linux', 'macos', 'android', 'ios', 'desktop', 'electron']);
