@@ -149,7 +149,7 @@ export function buildSaasLicenseKey({ productCode, expiresAt, maxBranches = 10, 
   return `MBA-SAAS-${String(productCode).toUpperCase()}-${expHex}-${limitsHex}-${domainHash8}-${sig}`;
 }
 
-const ALLOWED_PRODUCTS = new Set(['PHM', 'PHARMIGO', 'SCH', 'MAD', 'SCHOOL', 'RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY', 'SHP', 'SHOPIGO', 'CHK', 'GAR', 'GRO', 'RET', 'SRV', 'BAG', 'PAI', 'ALL']);
+const ALLOWED_PRODUCTS = new Set(['PHM', 'PHARMIGO', 'SCH', 'MAD', 'SCHOOL', 'RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY', 'SHP', 'SHOPIGO', 'RICE', 'HUMRAZ', 'CHK', 'GAR', 'GRO', 'RET', 'SRV', 'BAG', 'PAI', 'ALL']);
 
 export function isProductCodeCompatible(keyProductCode, expectedProduct) {
   const k = String(keyProductCode || '').toUpperCase();
@@ -160,6 +160,7 @@ export function isProductCodeCompatible(keyProductCode, expectedProduct) {
     new Set(['PHM', 'PHARMIGO']),
     new Set(['HOS', 'HOT', 'RES', 'RESTAURANT', 'HOSPITALITY']),
     new Set(['SHP', 'SHOPIGO']),
+    new Set(['RICE', 'HUMRAZ']),
   ];
   for (const g of groups) if (g.has(e)) return g.has(k);
   return k === e;
@@ -223,7 +224,7 @@ export function verifySaasLicenseKey(keyInput, domain, expectedProduct = '', { s
   if (parts.length === 6 && parts[0] === 'MBA') {
     return { valid: false, message: 'Desktop PC Hardware-Locked key cannot be used on Cloud SaaS Portal. Use MBA-SAAS-... Cloud Key.' };
   }
-  return { valid: false, message: 'Invalid SaaS Key Format. Expected MBA-SAAS-PHM-...' };
+  return { valid: false, message: 'Invalid SaaS Key Format. Expected MBA-SAAS-<PRODUCT>-...' };
 }
 
 // ── Tenant authorization middleware ─────────────────────────────────────────
@@ -263,6 +264,7 @@ export function createTenantAuth({ query, jwtSecret, normalizeTenant, allowLegac
             'pharmigo.mbasofthub.com', 'pharma.mbasofthub.com',
             'restaurant.mbasofthub.com', 'shopigo.mbasofthub.com',
             'instisedu.mbasofthub.com', 'school.mbasofthub.com',
+            'humraz.mbasofthub.com',
           ]);
           if (!(SHARED_ROOTS.has(requestedDomain) && dom.endsWith(`.${requestedDomain}`))) {
             return { ok: false, status: 403, error: 'Forbidden: token belongs to another tenant' };

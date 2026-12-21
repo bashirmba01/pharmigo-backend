@@ -7,7 +7,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { query, initSchema, withTransaction } from './db.js';
+import { query, initSchema, withTransaction, seedRiceTenantDefaults } from './db.js';
 import {
   runDailySnapshots, listSnapshots, restoreSnapshot, hasSnapshotsForDate,
   pktDateString, pktHour, SNAPSHOT_STORES,
@@ -135,6 +135,7 @@ function defaultClientNameForProduct(domain, productCode = 'PHM') {
   if (code === 'SCH' || code === 'MAD' || code === 'SCHOOL') return `${prefix} Institute`;
   if (code === 'RES' || code === 'HOS' || code === 'HOT' || code === 'RESTAURANT' || code === 'HOSPITALITY') return `${prefix} Hotel & Restaurant`;
   if (code === 'SHP' || code === 'SHOPIGO') return `${prefix} Store`;
+  if (code === 'RICE' || code === 'HUMRAZ') return `${prefix} Rice Commission`;
   if (code === 'BAG') return `${prefix} BagPrint Unit`;
   if (code === 'CHK') return `${prefix} Flour Mill`;
   if (code === 'PAI') return `${prefix} Paigham Studio`;
@@ -149,10 +150,12 @@ function isProductCodeCompatible(keyProductCode, expectedProduct) {
   const pharmCodes = new Set(['PHM', 'PHARMIGO']);
   const hosCodes = new Set(['HOS', 'HOT', 'RES', 'RESTAURANT', 'HOSPITALITY']);
   const shpCodes = new Set(['SHP', 'SHOPIGO']);
+  const riceCodes = new Set(['RICE', 'HUMRAZ']);
   if (schoolCodes.has(e)) return schoolCodes.has(k);
   if (pharmCodes.has(e)) return pharmCodes.has(k);
   if (hosCodes.has(e)) return hosCodes.has(k);
   if (shpCodes.has(e)) return shpCodes.has(k);
+  if (riceCodes.has(e)) return riceCodes.has(k);
   return k === e;
 }
 
@@ -165,6 +168,7 @@ function canonicalSaasProduct(code = 'PHM') {
   if (['SCH', 'SCHOOL', 'MAD', 'MADRASA'].includes(c)) return 'SCH';
   if (['RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY'].includes(c)) return 'RES';
   if (['SHP', 'SHOPIGO', 'BAG', 'CHK', 'RETAIL', 'GROCERY'].includes(c)) return 'SHP';
+  if (['RICE', 'HUMRAZ', 'RICE_COMMISSION', 'AARHTI'].includes(c)) return 'RICE';
   return 'PHM';
 }
 
@@ -357,7 +361,7 @@ app.get('/api/health', (req, res) => {
     status: 'ok',
     system: 'MBA Soft Hub Master Multi-Tenant ERP Cloud',
     version: '3.0.0',
-    modules: ['pharmigo', 'restaurant', 'school', 'shopigo'],
+    modules: ['pharmigo', 'restaurant', 'school', 'shopigo', 'humraz-rice'],
     timestamp: new Date().toISOString(),
     uptime: Math.round(process.uptime()),
     database: 'PostgreSQL Active',
@@ -674,6 +678,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
       'pharmigo.mbasofthub.com', 'pharma.mbasofthub.com',
       'restaurant.mbasofthub.com', 'shopigo.mbasofthub.com',
       'instisedu.mbasofthub.com', 'school.mbasofthub.com',
+      'humraz.mbasofthub.com',
     ]);
     if (result.rows.length === 0 && !SHARED_ROOT_HOSTS.has(domain)) {
       // Unknown tenant: explicit not-found. Never auto-register (that minted
@@ -831,6 +836,7 @@ async function handleSaasStatusOrHeartbeat(req, res) {
         'pharmigo.mbasofthub.com', 'pharma.mbasofthub.com',
         'restaurant.mbasofthub.com', 'shopigo.mbasofthub.com',
         'instisedu.mbasofthub.com', 'school.mbasofthub.com',
+        'humraz.mbasofthub.com',
       ]);
       const claimedDom = String(ipRow.domain || '').toLowerCase();
       const reqDom = String(domain || '').toLowerCase();
@@ -1031,6 +1037,7 @@ app.post('/api/saas/start-trial', signupLimiter.middleware, async (req, res) => 
         'pharmigo.mbasofthub.com', 'pharma.mbasofthub.com',
         'restaurant.mbasofthub.com', 'shopigo.mbasofthub.com',
         'instisedu.mbasofthub.com', 'school.mbasofthub.com',
+        'humraz.mbasofthub.com',
       ]);
       const claimedDom = String(ipRow.domain || '').toLowerCase();
       const reqDom = String(domain || '').toLowerCase();
@@ -1093,6 +1100,7 @@ app.post('/api/saas/start-trial', signupLimiter.middleware, async (req, res) => 
       'pharmigo.mbasofthub.com', 'pharma.mbasofthub.com',
       'restaurant.mbasofthub.com', 'shopigo.mbasofthub.com',
       'instisedu.mbasofthub.com', 'school.mbasofthub.com',
+      'humraz.mbasofthub.com',
     ]);
     const isSharedRoot = sharedRoots.has(String(domain || '').toLowerCase());
     await query(
@@ -1679,6 +1687,7 @@ app.post('/api/saas/admin/cleanup-placeholders', async (req, res) => {
           AND NOT EXISTS (SELECT 1 FROM mba_demo_requests r WHERE LOWER(r.demo_domain) = LOWER(d.domain))
           AND NOT EXISTS (SELECT 1 FROM school_students s WHERE s.tenant_id = d.domain)
           AND NOT EXISTS (SELECT 1 FROM restaurant_orders o WHERE o.tenant_id = d.domain)
+          AND NOT EXISTS (SELECT 1 FROM rice_sync_store rc WHERE rc.tenant_id = d.domain)
           AND NOT EXISTS (SELECT 1 FROM tenants t WHERE t.slug = d.domain)
           AND NOT EXISTS (SELECT 1 FROM licenses l WHERE l.license_key = d.license_key AND COALESCE(NULLIF(d.license_key, ''), '') <> '')
         ORDER BY d.created_at ASC`
@@ -1689,7 +1698,7 @@ app.post('/api/saas/admin/cleanup-placeholders', async (req, res) => {
       productCode: r.product_code,
       status: r.status,
       createdAt: r.created_at,
-      reasons: ['status=unactivated', 'no license key', 'no demo request / cloud account', 'no school/restaurant sync data', 'no pharmacy tenant record'],
+      reasons: ['status=unactivated', 'no license key', 'no demo request / cloud account', 'no school/restaurant/rice sync data', 'no pharmacy tenant record'],
     }));
     let deleted = [];
     if (!dryRun && rows.length > 0) {
@@ -2041,6 +2050,11 @@ async function approveSaasDomainTrial({ domain: rawDomain, clientName = '', prod
     [cleanProd, domain, ipAddr, JSON.stringify({ days: 30 })]
   ).catch(() => {});
   const row = r.rows[0];
+  // Humraz Rice: a freshly approved tenant starts with default katoti
+  // rates + one Gudam (ON CONFLICT DO NOTHING — never clobbers live data).
+  if (canonicalSaasProduct(cleanProd) === 'RICE') {
+    await seedRiceTenantDefaults(query, domain, clientName || row?.client_name || '').catch(() => {});
+  }
   return {
     ok: true,
     message: `Domain "${domain}" approved for 1-Month (30-Day) Free SaaS Trial!`,
@@ -3486,6 +3500,135 @@ app.post('/api/shopigo/sync-batch', requireTenant((req) => req.headers['x-tenant
 });
 
 // ─────────────────────────────────────────────────────────────
+// 16. HUMRAZ RICE (RICE COMMISSION AGENT) CLOUD SYNC APIS
+// ─────────────────────────────────────────────────────────────
+// Same tenant-token sync contract as School/Restaurant/Shopigo: the tenant
+// is the <slug>.humraz.mbasofthub.com domain minted at signup, carried as
+// ?tenant= (or tenant_id/domain query, x-tenant-id / x-tenant-domain
+// header, or body tenant_id) and authenticated with the tenant_session JWT
+// (Authorization: Bearer <tenantToken> or x-tenant-token). Data lives in
+// rice_sync_store as one JSONB row per (tenant, table_key); plaintext
+// credential fields (password/pin/...) are stripped on write and read, so
+// Munshi PINs must sync as pinHash, never as pin.
+// Expected table_keys (frontend collections): settings, parties, aamad,
+// boli_sales, hisaab, parchis, khata_entries, payments, godown_stock,
+// rokar, expenses, munshis, audit_log, whatsapp_log.
+const RICE_PORTAL_HOST = 'humraz.mbasofthub.com';
+const riceTenantFromReq = (req) =>
+  req.query?.tenant || req.query?.tenant_id || req.query?.domain ||
+  req.headers['x-tenant-id'] || req.headers['x-tenant-domain'] ||
+  req.body?.tenant_id || RICE_PORTAL_HOST;
+
+function riceTableEntries(body) {
+  const entries = [];
+  if (body?.tables && typeof body.tables === 'object' && !Array.isArray(body.tables)) {
+    for (const [k, v] of Object.entries(body.tables)) entries.push([k, v]);
+  } else if (body?.table) {
+    entries.push([body.table, body.data === undefined ? null : body.data]);
+  }
+  return entries;
+}
+
+async function writeRiceTables(tenantId, entries) {
+  const updatedTables = [];
+  for (const [rawKey, rawVal] of entries) {
+    const tblKey = String(rawKey || '').trim().slice(0, 64);
+    if (!tblKey) continue;
+    const tblVal = rawVal === null || rawVal === undefined ? null : stripCredentials(rawVal);
+    if (tblVal === null) {
+      await query(`DELETE FROM rice_sync_store WHERE tenant_id = $1 AND table_key = $2`, [tenantId, tblKey]);
+    } else {
+      await query(
+        `INSERT INTO rice_sync_store (tenant_id, table_key, data, updated_at)
+         VALUES ($1, $2, $3::jsonb, now())
+         ON CONFLICT (tenant_id, table_key) DO UPDATE SET
+           data = EXCLUDED.data,
+           updated_at = now()`,
+        [tenantId, tblKey, JSON.stringify(tblVal)]
+      );
+    }
+    updatedTables.push(tblKey);
+  }
+  return updatedTables;
+}
+
+app.get('/api/rice/sync', requireTenant(riceTenantFromReq), async (req, res) => {
+  try {
+    const tenantId = req.tenantDomain;
+    let storeRes = await query(
+      `SELECT table_key, data, updated_at FROM rice_sync_store WHERE tenant_id = $1`,
+      [tenantId]
+    ).catch(() => ({ rows: [] }));
+    // Lazy seed: a registered RICE tenant with an empty store (created
+    // before seeding existed, or via admin key issue) gets the default
+    // katoti rates + one Gudam on first pull instead of a blank app.
+    if (!storeRes.rows?.length) {
+      const dom = await query(
+        `SELECT client_name, product_code FROM saas_domains WHERE domain = $1 LIMIT 1`, [tenantId]
+      ).catch(() => ({ rows: [] }));
+      if (dom.rows[0] && canonicalSaasProduct(dom.rows[0].product_code || '') === 'RICE') {
+        await seedRiceTenantDefaults(query, tenantId, dom.rows[0].client_name || '').catch(() => {});
+        storeRes = await query(
+          `SELECT table_key, data, updated_at FROM rice_sync_store WHERE tenant_id = $1`,
+          [tenantId]
+        ).catch(() => storeRes);
+      }
+    }
+
+    const data = {};
+    let latestUpdate = null;
+    for (const row of storeRes.rows || []) {
+      if (row.table_key && row.data !== undefined) {
+        data[row.table_key] = stripCredentials(row.data);
+      }
+      if (!latestUpdate || (row.updated_at && new Date(row.updated_at) > new Date(latestUpdate))) {
+        latestUpdate = row.updated_at;
+      }
+    }
+
+    res.json({
+      ok: true,
+      tenantId,
+      productCode: 'RICE',
+      server_time: new Date().toISOString(),
+      updated_at: latestUpdate,
+      data,
+      tables: data,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/rice/update', requireTenant(riceTenantFromReq), async (req, res) => {
+  try {
+    const tenantId = req.tenantDomain;
+    const entries = riceTableEntries(req.body || {});
+    if (!entries.length) {
+      return res.status(400).json({ ok: false, error: 'table or tables object is required' });
+    }
+    const updatedTables = await writeRiceTables(tenantId, entries);
+    res.json({ ok: true, tenantId, productCode: 'RICE', updatedTables });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/rice/sync-batch', requireTenant(riceTenantFromReq), async (req, res) => {
+  try {
+    const tenantId = req.tenantDomain;
+    const entries = riceTableEntries(req.body || {});
+    if (!entries.length) {
+      return res.status(400).json({ ok: false, error: 'tables object is required' });
+    }
+    const updatedTables = await writeRiceTables(tenantId, entries);
+    res.json({ ok: true, tenantId, productCode: 'RICE', synced: { tables: updatedTables.length }, updatedTables });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────
 // 7. MBA SOFTHUB DESKTOP HWID TRIAL/LICENSE V2 + ADMIN DASHBOARD
 // ─────────────────────────────────────────────────────────────
 const { requireAdmin, computeSaasDomainHash8, evaluateMachineEntitlement } = mountDesktopAndAdminRoutes(app, { query, jwtSecret: JWT_SECRET });
@@ -3502,6 +3645,7 @@ mountAnalyticsAndDemoRoutes(app, {
   jwtSecret: JWT_SECRET,
   normalizeTenant,
   defaultClientNameForProduct,
+  seedRiceTenantDefaults,
 });
 mountSaasAiRoutes(app, { query, normalizeTenant, requireTenant, createRateLimiter });
 const adminPublicDir = path.resolve(__dirname_idx, '..', 'public', 'admin');

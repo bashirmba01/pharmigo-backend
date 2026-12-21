@@ -23,12 +23,13 @@ __setQueryForTests(query);
 
 const SCHOOL = 'qa-school.school.mbasofthub.com';
 const SHOP = 'qa-shop.shopigo.mbasofthub.com';
+const RICE = 'qa-rice.humraz.mbasofthub.com';
 // Fixed "now": 2026-12-20 10:00 UTC = 15:00 PKT same day.
 const NOW = new Date('2026-12-20T10:00:00Z');
 const TODAY = pktDateString(NOW);
 
 async function seedSchema() {
-  for (const t of ['school_sync_store', 'pharmigo_sync_store', 'restaurant_sync_store', 'shopigo_sync_store']) {
+  for (const t of ['school_sync_store', 'pharmigo_sync_store', 'restaurant_sync_store', 'shopigo_sync_store', 'rice_sync_store']) {
     await query(`CREATE TABLE ${t} (id serial PRIMARY KEY, tenant_id text NOT NULL, table_key text NOT NULL, data jsonb, updated_at timestamptz DEFAULT now(), UNIQUE(tenant_id, table_key))`);
   }
   await query(TENANT_SNAPSHOTS_SQL);
@@ -43,6 +44,8 @@ async function seedSchema() {
     [SCHOOL, JSON.stringify([{ id: 'STD-0001', name: 'Ahmed QA' }]), JSON.stringify([{ id: 'FEE-1', amount: 2000 }])]);
   await query(`INSERT INTO shopigo_sync_store (tenant_id, table_key, data) VALUES ($1,'products',$2::jsonb)`,
     [SHOP, JSON.stringify([{ sku: 'DAAL', qty: 230 }])]);
+  await query(`INSERT INTO rice_sync_store (tenant_id, table_key, data) VALUES ($1,'aamad',$2::jsonb),($1,'settings',$3::jsonb)`,
+    [RICE, JSON.stringify([{ id: 'lot-1', bori: 40 }]), JSON.stringify({ katoti: { aarhatPct: 2.5 } })]);
   await query(`INSERT INTO saas_domains (domain, client_name, status) VALUES ($1,'QA School','trial')`, [SCHOOL]);
   await query(`INSERT INTO mba_demo_requests (request_code, demo_domain, status) VALUES ('REQ-SCH-QA1',$1,'trial_active')`, [SCHOOL]);
 }
@@ -70,6 +73,8 @@ test('runDailySnapshots: creates one snapshot per tenant + platform, skips missi
   assert.equal(s.stores.school.tenants, 1);
   assert.equal(s.stores.school.created, 1);
   assert.equal(s.stores.shopigo.created, 1);
+  assert.equal(s.stores.rice.tenants, 1);
+  assert.equal(s.stores.rice.created, 1);
   assert.equal(s.stores.pharmigo.tenants, 0);
   assert.equal(s.platform.created, true);
   assert.ok(s.platform.tables.includes('saas_domains'));
@@ -78,7 +83,7 @@ test('runDailySnapshots: creates one snapshot per tenant + platform, skips missi
   assert.deepEqual(s.errors, []);
 
   const list = await listSnapshots({ query });
-  assert.equal(list.length, 3);
+  assert.equal(list.length, 4); // school + shopigo + rice + platform
   const schoolSnap = list.find((x) => x.store === 'school');
   assert.equal(schoolSnap.tenantId, SCHOOL);
   assert.equal(schoolSnap.snapshotDate, TODAY);
@@ -93,7 +98,7 @@ test('runDailySnapshots: idempotent — second run same day creates nothing', as
   assert.equal(s.stores.school.skipped, 1);
   assert.equal(s.platform.created, false);
   const list = await listSnapshots({ query });
-  assert.equal(list.length, 3);
+  assert.equal(list.length, 4); // school + shopigo + rice + platform
 });
 
 test('restore: round-trip replaces changed data, removes added tables, takes safety snapshot', async () => {

@@ -221,6 +221,7 @@ const ERP_PORTAL_HOSTS = {
   SCH: 'school.mbasofthub.com',
   RES: 'restaurant.mbasofthub.com',
   SHP: 'shopigo.mbasofthub.com',
+  RICE: 'humraz.mbasofthub.com',
 };
 
 // Retired portal bases whose existing tenants must still resolve. Signup
@@ -294,6 +295,7 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
     jwtSecret,
     normalizeTenant: normalizeTenantDep,
     defaultClientNameForProduct,
+    seedRiceTenantDefaults,
   } = deps;
   const normalizeTenantFn = typeof normalizeTenantDep === 'function'
     ? normalizeTenantDep
@@ -414,7 +416,7 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
         return res.status(400).json({ ok: false, error: 'Please enter your full name.' });
       }
       if (!shopName || shopName.length < 2) {
-        return res.status(400).json({ ok: false, error: 'Please enter your Shop, Pharmacy, School, or Restaurant name.' });
+        return res.status(400).json({ ok: false, error: 'Please enter your Shop, Pharmacy, School, Restaurant, or Rice Commission shop name.' });
       }
       if (!phone || phone.length < 6) {
         return res.status(400).json({ ok: false, error: 'Please enter a valid WhatsApp / mobile number.' });
@@ -646,6 +648,14 @@ function hashSecret(domain, secret) {
       ).catch(() => {});
 
       const expiresDateOnly = expiresAt ? String(expiresAt).slice(0, 10) : null;
+
+      // Humraz Rice: seed default katoti rates + one Gudam at activation
+      // so the first portal pull is a working shop, not a blank app.
+      // ON CONFLICT DO NOTHING inside the seeder — repeat/returning
+      // signups never clobber live tenant data.
+      if (trialGranted && productCode === 'RICE' && typeof seedRiceTenantDefaults === 'function') {
+        await seedRiceTenantDefaults(query, demoDomain, shopName).catch(() => {});
+      }
 
       // Trial license key (stored on the domain; enables license-key recovery)
       let trialLicenseKey = '';

@@ -594,6 +594,7 @@
         <option value="RES">Restaurant POS (RES)</option>
         <option value="HOT">Hotel ERP (HOT)</option>
         <option value="SHP">Shoppigo Cloud (SHP)</option>
+        <option value="RICE">Humraz Rice (RICE)</option>
         <option value="CHK">Atta Chakki (CHK)</option>
         <option value="BAG">BagPrint (BAG)</option>
         <option value="PAI">PaighamStudio (PAI)</option>
@@ -996,7 +997,7 @@
         <div class="page-head">
           <div>
             <h2>Custom Shop Demo Requests &amp; 1-Month Trials</h2>
-            <p>Every customer requesting a shop demo link on Pharmigo, School, Restaurant, or Shoppigo appears here with one-click WhatsApp &amp; key controls.</p>
+            <p>Every customer requesting a shop demo link on Pharmigo, School, Restaurant, Shoppigo, or Humraz Rice appears here with one-click WhatsApp &amp; key controls.</p>
           </div>
           <select id="demoStatusFilter" class="select-ctrl" aria-label="Filter demo requests">
             <option value="ALL">All Requests</option>
@@ -1024,7 +1025,7 @@
         <div class="page-head">
           <div>
             <h2>SaaS Tenant Approvals &amp; Cloud Portals</h2>
-            <p>Approve pending web portals (Pharmigo · School &amp; University · Restaurant · Shoppigo), grant 30-day (1-month) trials, issue $5/mo or $120 Lifetime keys, or monitor live IP trial locations.</p>
+            <p>Approve pending web portals (Pharmigo · School &amp; University · Restaurant · Shoppigo · Humraz Rice), grant 30-day (1-month) trials, issue $5/mo or $120 Lifetime keys, or monitor live IP trial locations.</p>
           </div>
           <button type="button" id="btnOpenSaasDlg" class="btn btn-emerald">+ Approve / Issue SaaS Key</button>
         </div>
@@ -1045,6 +1046,7 @@
               <option value="MAD">University &amp; Academy ERP (MAD)</option>
               <option value="RES">Restaurant / Hotel ERP (RES/HOS)</option>
               <option value="SHP">Shopigo / BagPrint (SHP)</option>
+              <option value="RICE">Humraz Rice (RICE)</option>
             </select>
           </div>
 
@@ -1082,7 +1084,7 @@
         <div class="page-head">
           <div>
             <h2>Subscription Renewal Requests</h2>
-            <p>Tenant-submitted renewal requests (Shopigo · Pharmigo · School · Restaurant). Approve extends the tenant subscription by the requested months from max(now, current expiry); reject only marks the request rejected. Confirm payment (JazzCash / Easypaisa reference) before approving.</p>
+            <p>Tenant-submitted renewal requests (Shopigo · Pharmigo · School · Restaurant · Humraz Rice). Approve extends the tenant subscription by the requested months from max(now, current expiry); reject only marks the request rejected. Confirm payment (JazzCash / Easypaisa reference) before approving.</p>
           </div>
           <button type="button" id="btnRefreshRenewals" class="btn">Refresh</button>
         </div>
@@ -1116,7 +1118,7 @@
         <div class="page-head">
           <div>
             <h2>Daily Backups — Tenant Snapshots</h2>
-            <p>Automatic snapshot of every tenant's cloud data (School · Pharmigo · Restaurant · Shopigo) plus the platform registry, taken daily at 03:00 PKT and kept for 30 days. Restoring replaces the tenant's current cloud data with the snapshot; a safety snapshot of the current state is always taken first, so a restore can itself be undone.</p>
+            <p>Automatic snapshot of every tenant's cloud data (School · Pharmigo · Restaurant · Shopigo · Humraz Rice) plus the platform registry, taken daily at 03:00 PKT and kept for 30 days. Restoring replaces the tenant's current cloud data with the snapshot; a safety snapshot of the current state is always taken first, so a restore can itself be undone.</p>
           </div>
           <button type="button" id="btnRunBackup" class="btn btn-primary">Run backup now</button>
         </div>
@@ -1129,6 +1131,7 @@
               <button type="button" class="sub-tab" role="tab" aria-selected="false" data-backup-store="pharmigo">Pharmigo</button>
               <button type="button" class="sub-tab" role="tab" aria-selected="false" data-backup-store="restaurant">Restaurant</button>
               <button type="button" class="sub-tab" role="tab" aria-selected="false" data-backup-store="shopigo">Shopigo</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-backup-store="rice">Humraz Rice</button>
               <button type="button" class="sub-tab" role="tab" aria-selected="false" data-backup-store="platform">Platform</button>
             </div>
             <span id="backupMeta" class="kpi-sub">0 snapshots</span>
@@ -1227,6 +1230,7 @@
                   <option value="GRO">Supermarket &amp; Grocery POS (GRO)</option>
                   <option value="RET">General Retail Store (RET)</option>
                   <option value="RES">Restaurant &amp; Food POS (RES)</option>
+                  <option value="RICE">Humraz Rice Commission (RICE)</option>
                   <option value="HOT">Hotel &amp; Guest House ERP (HOT)</option>
                   <option value="SRV">Services &amp; Workshop ERP (SRV)</option>
                   <option value="BAG">BagPrint Printing Studio (BAG)</option>
@@ -1442,6 +1446,7 @@
           <option value="SCH">School &amp; University Desktop (SCH)</option>
           <option value="RES">Restaurant &amp; Hotel Desktop (RES)</option>
           <option value="SHP">Shopigo Desktop (SHP)</option>
+          <option value="RICE">Humraz Rice Desktop (RICE)</option>
           <option value="BAG">BagPrint Pro (BAG)</option>
           <option value="CHK">Hilal Atta Chakki (CHK)</option>
           <option value="PAI">PaighamStudio (PAI)</option>
@@ -1503,6 +1508,7 @@
             <option value="MAD">University &amp; Academy ERP (MAD)</option>
             <option value="RES">Restaurant / Hotel ERP (RES)</option>
             <option value="SHP">Shopigo / BagPrint (SHP)</option>
+            <option value="RICE">Humraz Rice (RICE)</option>
             <option value="ALL">Universal All SaaS (ALL)</option>
           </select>
         </div>
@@ -2014,7 +2020,8 @@
         if (['SCHOOL'].includes(up)) return 'SCH';
         if (['PHARMIGO'].includes(up)) return 'PHM';
         if (['SHOPIGO'].includes(up)) return 'SHP';
-        return ['PHM', 'SCH', 'MAD', 'RES', 'SHP', 'ALL'].includes(up) ? up : 'PHM';
+        if (['HUMRAZ'].includes(up)) return 'RICE';
+        return ['PHM', 'SCH', 'MAD', 'RES', 'SHP', 'RICE', 'ALL'].includes(up) ? up : 'PHM';
       };
       const openSaasModal = (prefill = {}) => {
         document.getElementById('formSaas').reset();
@@ -3313,7 +3320,8 @@
             else if (saasModFilter === 'PHM' && !['PHM', 'PHARMIGO'].includes(pc)) return false;
             else if (saasModFilter === 'RES' && !['RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY'].includes(pc)) return false;
             else if (saasModFilter === 'SHP' && !['SHP', 'SHOPIGO', 'BAG'].includes(pc)) return false;
-            else if (!['SCH', 'MAD', 'PHM', 'RES', 'SHP'].includes(saasModFilter) && pc !== saasModFilter) return false;
+            else if (saasModFilter === 'RICE' && !['RICE', 'HUMRAZ'].includes(pc)) return false;
+            else if (!['SCH', 'MAD', 'PHM', 'RES', 'SHP', 'RICE'].includes(saasModFilter) && pc !== saasModFilter) return false;
           }
           const stKey = s.status || 'unactivated';
           if (currentSaasStatusTab === 'PENDING' && stKey !== 'unactivated' && stKey !== 'expired') return false;

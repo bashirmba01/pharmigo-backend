@@ -76,6 +76,8 @@ export function generateFormattedLicenseKey(productCode = 'BADUB') {
     SCH: 'SCH',
     RES: 'RES',
     SHP: 'SHP',
+    RICE: 'RICE',
+    HUMRAZ: 'RICE',
   };
   const norm = String(productCode || 'BADUB').toUpperCase();
   const tag = tagMap[norm] || norm.slice(0, 4);
@@ -102,6 +104,8 @@ const PRODUCT_FILTER_GROUPS = {
   HOT: new Set(['RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY']),
   SHP: new Set(['SHP', 'SHOPIGO']),
   SHOPIGO: new Set(['SHP', 'SHOPIGO']),
+  RICE: new Set(['RICE', 'HUMRAZ']),
+  HUMRAZ: new Set(['RICE', 'HUMRAZ']),
 };
 
 function matchesProductFilter(rowProduct, filterProduct) {

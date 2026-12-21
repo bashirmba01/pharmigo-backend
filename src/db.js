@@ -33,6 +33,66 @@ export async function query(sql, params = []) {
   }
 }
 
+// ── Humraz Rice tenant seed ─────────────────────────────────────────────────
+// A new RICE tenant starts with editable defaults so the first cloud pull
+// already carries the katoti (deduction) rates and one Gudam: Malik changes
+// rates in Settings, Munshi PIN accounts are created in Settings (never at
+// signup). Every row is INSERT ... ON CONFLICT DO NOTHING, so re-seeding an
+// existing tenant can never clobber live data.
+export const RICE_DEFAULT_KATOTI = {
+  aarhatPct: 2.5,
+  mazdooriPerBori: 50,
+  tulaiPerBori: 20,
+  bardanaPerBori: 100,
+  marketFeePct: 0,
+  munshianaPerBori: 0,
+};
+
+export function riceSeedTables(shopName = '') {
+  const name = String(shopName || '').trim().slice(0, 120);
+  return {
+    settings: {
+      shopName: name,
+      brandName: name,
+      currency: 'Rs',
+      maundKg: 40,
+      katoti: { ...RICE_DEFAULT_KATOTI },
+      seededDefaults: true,
+    },
+    godowns: [{ id: 'gudam-1', name: 'Gudam 1', location: '', capacityBori: 0 }],
+    godown_stock: [],
+    parties: [],
+    aamad: [],
+    boli_sales: [],
+    hisaab: [],
+    parchis: [],
+    khata_entries: [],
+    payments: [],
+    rokar: [],
+    expenses: [],
+    munshis: [],
+    audit_log: [],
+    whatsapp_log: [],
+  };
+}
+
+export async function seedRiceTenantDefaults(q, tenantId, shopName = '') {
+  const tenant = String(tenantId || '').trim().toLowerCase();
+  if (!tenant) return { seeded: [] };
+  const seeded = [];
+  for (const [tableKey, data] of Object.entries(riceSeedTables(shopName))) {
+    const r = await q(
+      `INSERT INTO rice_sync_store (tenant_id, table_key, data, updated_at)
+       VALUES ($1, $2, $3::jsonb, now())
+       ON CONFLICT (tenant_id, table_key) DO NOTHING
+       RETURNING table_key`,
+      [tenant, tableKey, JSON.stringify(data)]
+    ).catch(() => ({ rows: [] }));
+    if (r.rows?.length) seeded.push(tableKey);
+  }
+  return { seeded };
+}
+
 // Run fn(q) inside a single transaction on one pooled client. In tests the
 // query override (single in-memory connection) receives BEGIN/COMMIT.
 export async function withTransaction(fn) {
@@ -612,6 +672,18 @@ export async function initSchema() {
     )
   `);
 
+  // --- Humraz Rice (Rice Commission Agent) Cloud Synchronization Store (Multi-Tenant Isolated by Domain/Tenant) ---
+  await query(`
+    CREATE TABLE IF NOT EXISTS rice_sync_store (
+      id serial PRIMARY KEY,
+      tenant_id text NOT NULL DEFAULT 'humraz.mbasofthub.com',
+      table_key text NOT NULL,
+      data jsonb,
+      updated_at timestamptz DEFAULT now(),
+      UNIQUE(tenant_id, table_key)
+    )
+  `);
+
   // --- Cloud SaaS Domain Registry & Subscription Control Table ---
   await query(`
     CREATE TABLE IF NOT EXISTS saas_domains (
@@ -742,5 +814,5 @@ export async function initSchema() {
 
   await initDesktopLicensingSchema(query);
   await initAnalyticsAndDemoSchema(query);
-  console.log('✅ Master Schema Initialized: Pharmigo Multi-Tenant SaaS, Restaurant, School, Shoppigo & MBA Desktop Licensing Active');
+  console.log('✅ Master Schema Initialized: Pharmigo Multi-Tenant SaaS, Restaurant, School, Shoppigo, Humraz Rice & MBA Desktop Licensing Active');
 }
