@@ -1,6 +1,6 @@
 // Daily tenant snapshots (automatic backups).
 //
-// Tenant data lives in four sync-store tables, one row per (tenant, table),
+// Tenant data lives in five sync-store tables, one row per (tenant, table),
 // overwritten on every client push — no history. The production database
 // (Neon Free) only keeps a 6-hour point-in-time window, so this module keeps
 // our own 30-day snapshot history: once a day (03:00 PKT) every tenant's
@@ -18,6 +18,7 @@ export const SNAPSHOT_STORES = {
   pharmigo: 'pharmigo_sync_store',
   restaurant: 'restaurant_sync_store',
   shopigo: 'shopigo_sync_store',
+  rice: 'rice_sync_store',
 };
 
 // Registry / licensing tables captured in the daily 'platform' snapshot.
@@ -169,6 +170,13 @@ export async function runDailySnapshots({ query, now = new Date(), kind = 'daily
   for (const [store, table] of Object.entries(SNAPSHOT_STORES)) {
     const stat = { tenants: 0, created: 0, skipped: 0, failed: 0 };
     try {
+      // A store table that does not exist yet (partial/older schema) is
+      // skipped, never an error — same rule as platform tables.
+      if (!(await tableExists(query, table))) {
+        stat.missing = true;
+        summary.stores[store] = stat;
+        continue;
+      }
       const res = await query(`SELECT DISTINCT tenant_id FROM ${table} ORDER BY tenant_id`);
       stat.tenants = res.rows.length;
       for (const row of res.rows) {
