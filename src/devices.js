@@ -166,10 +166,38 @@ export function initialDeviceStatus({ platform, settings }) {
   return { status: 'pending', decidedBy: '' };
 }
 
+// Why a PENDING row may auto-approve without an admin decision, or
+// null when it must stay pending. Blocked/rejected rows are never
+// auto-approved (admin decision wins). A row whose stored platform is
+// desktop is never auto-approved by a later "web" claim for the same
+// device id (platform-flip spoof); approval-mode OFF approves all.
+export function pendingAutoApproveReason({ storedPlatform, incomingPlatform, settings }) {
+  if (!settings.approvalMode) {
+    return settings.grandfathered ? 'auto-grandfather' : 'auto-mode-off';
+  }
+  if (!isDesktopPlatform(storedPlatform) && !isDesktopPlatform(incomingPlatform)) {
+    return 'auto-web';
+  }
+  return null;
+}
+
+// Persist a pending -> approved auto-correction. Returns the updated
+// row (or the input row when the update returns nothing).
+async function correctPendingDevice(query, row, decidedBy) {
+  const upd = await query(
+    `UPDATE saas_devices SET status = $2, decided_by = $3, decided_at = now(),
+       approved_at = CASE WHEN approved_at IS NULL THEN now() ELSE approved_at END,
+       updated_at = now()
+     WHERE id = $1 RETURNING *`,
+    [row.id, 'approved', decidedBy]
+  ).catch(() => ({ rows: [] }));
+  return upd.rows?.[0] || { ...row, status: 'approved', decided_by: decidedBy };
+}
+
 // Register (or refresh) a device for a tenant. Returns the device row
 // plus effective settings and counts. Existing blocked/rejected rows
-// keep their status; a pending row auto-approves if the tenant mode
-// has since been switched off.
+// keep their status; a pending row auto-approves when the tenant mode
+// is OFF or the device is a web device (see pendingAutoApproveReason).
 export async function registerDevice(query, { domain, productCode = '', deviceId, deviceName = '', platform = 'web', ip = '', userAgent = '' }) {
   const dom = String(domain || '').trim().toLowerCase();
   const devId = cleanDeviceId(deviceId);
@@ -194,16 +222,30 @@ export async function registerDevice(query, { domain, productCode = '', deviceId
       [dom, String(productCode || '').toUpperCase().slice(0, 16), devId, name, plat, init.status, String(ip || '').slice(0, 64), String(userAgent || '').slice(0, 200), init.decidedBy]
     );
     const saved = ins.rows?.[0] || null;
+    // Insert-race: ON CONFLICT can return a pre-existing pending row.
+    if (saved && saved.status === 'pending') {
+      const reason = pendingAutoApproveReason({ storedPlatform: saved.platform, incomingPlatform: plat, settings });
+      if (reason) {
+        const fixed = await correctPendingDevice(query, saved, reason);
+        return { device: mapDeviceRow(fixed), settings, approvedCount: await countApprovedDesktop(query, dom), created: true };
+      }
+    }
     return { device: mapDeviceRow(saved), settings, approvedCount: await countApprovedDesktop(query, dom), created: true };
   }
 
-  // Refresh metadata; keep decided status unless pending + mode now off.
+  // Refresh metadata; keep decided status unless the row is pending
+  // and auto-approval applies (mode OFF, or a web device). A stored
+  // desktop platform is never downgraded by a later "web" claim.
   let status = row.status || 'pending';
   let decidedBy = row.decided_by || '';
-  if (status === 'pending' && isDesktopPlatform(plat) && !settings.approvalMode) {
-    status = 'approved';
-    decidedBy = settings.grandfathered ? 'auto-grandfather' : 'auto-mode-off';
+  if (status === 'pending') {
+    const reason = pendingAutoApproveReason({ storedPlatform: row.platform, incomingPlatform: plat, settings });
+    if (reason) {
+      status = 'approved';
+      decidedBy = reason;
+    }
   }
+  const effectivePlatform = isDesktopPlatform(row.platform) ? normalizePlatform(row.platform) : plat;
   const upd = await query(
     `UPDATE saas_devices SET
        device_name = CASE WHEN $3 <> '' THEN $3 ELSE device_name END,
@@ -219,7 +261,7 @@ export async function registerDevice(query, { domain, productCode = '', deviceId
        updated_at = now()
      WHERE domain = $1 AND device_id = $2
      RETURNING *`,
-    [dom, devId, name, plat, String(productCode || '').toUpperCase().slice(0, 16), status, decidedBy, String(ip || '').slice(0, 64), String(userAgent || '').slice(0, 200)]
+    [dom, devId, name, effectivePlatform, String(productCode || '').toUpperCase().slice(0, 16), status, decidedBy, String(ip || '').slice(0, 64), String(userAgent || '').slice(0, 200)]
   );
   const saved = upd.rows?.[0] || row;
   return { device: mapDeviceRow(saved), settings, approvedCount: await countApprovedDesktop(query, dom), created: false };
@@ -228,7 +270,6 @@ export async function registerDevice(query, { domain, productCode = '', deviceId
 export async function getDeviceStatus(query, domain, deviceId) {
   const dom = String(domain || '').trim().toLowerCase();
   const settings = await resolveDeviceSettings(query, dom);
-  const approvedCount = await countApprovedDesktop(query, dom);
   let device = null;
   const devId = cleanDeviceId(deviceId);
   if (devId) {
@@ -236,8 +277,17 @@ export async function getDeviceStatus(query, domain, deviceId) {
       `SELECT * FROM saas_devices WHERE domain = $1 AND device_id = $2 LIMIT 1`,
       [dom, devId]
     ).catch(() => ({ rows: [] }));
-    device = mapDeviceRow(r.rows?.[0] || null);
+    let row = r.rows?.[0] || null;
+    // Effective status: a pending row that qualifies for auto-approval
+    // (web device, or tenant mode OFF) is corrected here too, so the
+    // status endpoint never reports a stale "pending" for it.
+    if (row && row.status === 'pending') {
+      const reason = pendingAutoApproveReason({ storedPlatform: row.platform, incomingPlatform: row.platform, settings });
+      if (reason) row = await correctPendingDevice(query, row, reason);
+    }
+    device = mapDeviceRow(row);
   }
+  const approvedCount = await countApprovedDesktop(query, dom);
   return { settings, approvedCount, device };
 }
 
@@ -256,7 +306,9 @@ export async function decideDevice(query, id, action, decidedBy = 'master') {
     if (cur === 'blocked') return { ok: false, status: 409, error: 'Device is blocked — unblock it instead of rejecting' };
     next = 'rejected';
   } else if (action === 'block') next = 'blocked';
-  else if (action === 'unblock') next = cur === 'rejected' ? 'pending' : 'approved';
+  // Unblock: a rejected desktop goes back to pending (fresh admin
+  // decision); a rejected web device re-approves (web auto-approves).
+  else if (action === 'unblock') next = cur === 'rejected' && isDesktopPlatform(row.platform) ? 'pending' : 'approved';
   else return { ok: false, status: 400, error: 'Unknown device action' };
 
   if (next === cur) return { ok: true, device: mapDeviceRow(row), unchanged: true };
