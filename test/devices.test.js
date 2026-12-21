@@ -327,3 +327,90 @@ test('register without tenant token is rejected', async () => {
   const r = await call('POST', '/api/devices/register', { body: { deviceId: 'x', platform: 'windows' } });
   assert.equal(r.status, 401);
 });
+
+// --- 2026-12-21 defect: pending web rows stuck at "Approval Pending" ---
+test('fix(a): web register on ON-mode tenant -> approved on register + status', async () => {
+  await call('POST', '/api/saas/admin/device-settings', { headers: MASTER, body: { domain: NEW, approvalMode: true, deviceLimit: 5 } });
+  const reg = await call('POST', '/api/devices/register', {
+    domain: NEW,
+    body: { deviceId: 'web-fix-a', deviceName: 'Chrome - Linux', platform: 'web', productCode: 'RICE' },
+  });
+  assert.equal(reg.status, 200);
+  assert.equal(reg.data.status, 'approved');
+  assert.equal(reg.data.approvalMode, true);
+  const st = await call('GET', '/api/devices/status?deviceId=web-fix-a', { domain: NEW });
+  assert.equal(st.data.status, 'approved');
+  assert.equal(st.data.device.platform, 'web');
+});
+
+test('fix(b): desktop register on admin OFF-mode tenant -> approved', async () => {
+  seedDomain('off-rice.humraz.mbasofthub.com');
+  const OFF = 'off-rice.humraz.mbasofthub.com';
+  await call('POST', '/api/saas/admin/device-settings', { headers: MASTER, body: { domain: OFF, approvalMode: false, deviceLimit: 2 } });
+  const reg = await call('POST', '/api/devices/register', {
+    domain: OFF,
+    body: { deviceId: 'pc-off-1', deviceName: 'Off-PC', platform: 'windows', productCode: 'RICE' },
+  });
+  assert.equal(reg.data.status, 'approved');
+  assert.equal(reg.data.approvalMode, false);
+  const sync = await syncAs(OFF, desktopHeaders('pc-off-1'));
+  assert.equal(sync.status, 200);
+});
+
+test('fix(c): admin-blocked web device stays blocked after re-register + status', async () => {
+  await call('POST', '/api/saas/admin/device-settings', { headers: MASTER, body: { domain: NEW, approvalMode: true, deviceLimit: 5 } });
+  await call('POST', '/api/devices/register', { domain: NEW, body: { deviceId: 'web-fix-c', deviceName: 'Chrome', platform: 'web', productCode: 'RICE' } });
+  const list = await call('GET', '/api/saas/admin/devices?status=all&domain=' + encodeURIComponent(NEW), { headers: MASTER });
+  const dev = list.data.devices.find((d) => d.deviceId === 'web-fix-c');
+  assert.ok(dev);
+  await call('POST', `/api/saas/admin/devices/${dev.id}/block`, { headers: MASTER, body: {} });
+  const re = await call('POST', '/api/devices/register', { domain: NEW, body: { deviceId: 'web-fix-c', deviceName: 'Chrome', platform: 'web', productCode: 'RICE' } });
+  assert.equal(re.data.status, 'blocked');
+  const st = await call('GET', '/api/devices/status?deviceId=web-fix-c', { domain: NEW });
+  assert.equal(st.data.status, 'blocked');
+  const sync = await syncAs(NEW, { 'x-mba-device-id': 'web-fix-c', 'x-mba-device-platform': 'web' });
+  assert.equal(sync.status, 403);
+  assert.equal(sync.data.code, 'DEVICE_BLOCKED');
+});
+
+test('fix(d): pre-fix pending web row corrected to approved on status + register', async () => {
+  await call('POST', '/api/saas/admin/device-settings', { headers: MASTER, body: { domain: NEW, approvalMode: true, deviceLimit: 5 } });
+  // Seed rows exactly as the defect left them: platform web, status pending.
+  store.devices.push({
+    id: ++store.seq, domain: NEW, product_code: 'RICE', device_id: 'web-stuck-1', device_name: 'Chrome - Linux',
+    platform: 'web', status: 'pending', first_seen: new Date().toISOString(), last_seen: new Date().toISOString(),
+    last_ip: '', user_agent: '', decided_by: '', decided_at: null, approved_at: null,
+  });
+  const st = await call('GET', '/api/devices/status?deviceId=web-stuck-1', { domain: NEW });
+  assert.equal(st.data.status, 'approved');
+  assert.equal(st.data.device.decidedBy, 'auto-web');
+
+  store.devices.push({
+    id: ++store.seq, domain: NEW, product_code: 'RICE', device_id: 'web-stuck-2', device_name: 'Chrome - Linux',
+    platform: 'web', status: 'pending', first_seen: new Date().toISOString(), last_seen: new Date().toISOString(),
+    last_ip: '', user_agent: '', decided_by: '', decided_at: null, approved_at: null,
+  });
+  const reg = await call('POST', '/api/devices/register', { domain: NEW, body: { deviceId: 'web-stuck-2', deviceName: 'Chrome - Linux', platform: 'web', productCode: 'RICE' } });
+  assert.equal(reg.data.status, 'approved');
+});
+
+test('fix(d2): pending desktop row is NOT auto-approved by a web platform flip', async () => {
+  await call('POST', '/api/saas/admin/device-settings', { headers: MASTER, body: { domain: NEW, approvalMode: true, deviceLimit: 5 } });
+  const reg = await call('POST', '/api/devices/register', { domain: NEW, body: { deviceId: 'pc-flip-1', deviceName: 'Flip-PC', platform: 'windows', productCode: 'RICE' } });
+  assert.equal(reg.data.status, 'pending');
+  const flip = await call('POST', '/api/devices/register', { domain: NEW, body: { deviceId: 'pc-flip-1', deviceName: 'Chrome - Linux', platform: 'web', productCode: 'RICE' } });
+  assert.equal(flip.data.status, 'pending');
+  assert.equal(flip.data.device.platform, 'windows');
+  const st = await call('GET', '/api/devices/status?deviceId=pc-flip-1', { domain: NEW });
+  assert.equal(st.data.status, 'pending');
+  const sync = await syncAs(NEW, desktopHeaders('pc-flip-1'));
+  assert.equal(sync.status, 403);
+  assert.equal(sync.data.code, 'DEVICE_PENDING');
+});
+
+test('fix(e): sync with corrected/approved web device header -> 200', async () => {
+  const sync = await syncAs(NEW, { 'x-mba-device-id': 'web-stuck-1', 'x-mba-device-platform': 'web', 'x-mba-device-name': 'Chrome - Linux', 'x-mba-product': 'RICE' });
+  assert.equal(sync.status, 200);
+  const sync2 = await syncAs(NEW, { 'x-mba-device-id': 'web-fix-a', 'x-mba-device-platform': 'web' });
+  assert.equal(sync2.status, 200);
+});
