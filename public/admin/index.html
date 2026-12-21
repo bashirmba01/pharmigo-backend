@@ -543,6 +543,10 @@
         <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg><span>Backups</span></span>
         <span id="navBackupBadge" class="nav-badge">0</span>
       </button>
+      <button type="button" class="nav-btn" data-view="devices">
+        <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="m9.5 10.5 2 2 3.5-3.5"/></svg><span>Device Approvals</span></span>
+        <span id="navDeviceBadge" class="nav-badge warn">0</span>
+      </button>
       <button type="button" class="nav-btn" data-view="licenses">
         <span class="nav-main"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg><span>Desktop HWID (V2)</span></span>
         <span id="navLicenseBadge" class="nav-badge">0</span>
@@ -1150,6 +1154,62 @@
         </div>
       </section>
 
+      <section id="view-devices" class="view-section hidden">
+        <div class="page-head">
+          <div>
+            <h2>Device Approvals (PC / Mobile)</h2>
+            <p>Desktop installs must be approved here before the software runs on that PC — one login cannot be shared across many PCs. Web browser sessions register automatically as approved and can be blocked. Tenants created before 21 Dec 2026 are grandfathered (approval OFF) until you switch them ON below.</p>
+          </div>
+          <button type="button" id="btnRefreshDevices" class="btn">Refresh</button>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div class="sub-tablist" role="tablist" aria-label="Device status filter" id="deviceStatusTabs">
+              <button type="button" class="sub-tab" role="tab" aria-selected="true" data-dev-st="pending">Pending</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-dev-st="approved">Approved</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-dev-st="rejected">Rejected</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-dev-st="blocked">Blocked</button>
+              <button type="button" class="sub-tab" role="tab" aria-selected="false" data-dev-st="all">All</button>
+            </div>
+            <span id="deviceMeta" class="kpi-sub">0 devices</span>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+            <input id="inDeviceDomainFilter" class="search-input" style="flex:1;min-width:220px" type="text" placeholder="Filter by tenant domain (e.g. humraz)..." />
+            <button type="button" id="btnDeviceDomainFilter" class="btn btn-sm">Filter</button>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="tbl-device-cap" class="table-wrapper">
+            <table>
+              <caption id="tbl-device-cap" style="text-align:left;padding:8px 12px;color:var(--muted)">Registered devices across all tenants</caption>
+              <thead>
+                <tr><th>Device</th><th>Tenant Domain</th><th>Client</th><th>Product</th><th>Platform</th><th>First Seen</th><th>Last Seen</th><th>Status</th><th>Decision</th></tr>
+              </thead>
+              <tbody id="tbodyDevices"></tbody>
+            </table>
+          </div>
+          <div id="deviceEmpty" class="kpi-sub" style="padding:12px">No devices in this filter.</div>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div>
+              <h3>Tenant Device Settings</h3>
+              <span class="kpi-sub">Approval mode ON = new PCs wait for your approval. Device limit = max approved PCs per tenant. Existing (grandfathered) tenants stay OFF until you switch them ON.</span>
+            </div>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+            <input id="inDeviceSettingsDomain" class="search-input" style="flex:1;min-width:260px" type="text" placeholder="Tenant domain (e.g. shop.humraz.mbasofthub.com)" />
+            <button type="button" id="btnLoadDeviceSettings" class="btn btn-sm">Load</button>
+          </div>
+          <div id="deviceSettingsBody" class="kpi-sub" style="padding:4px 2px">Enter a tenant domain and press Load.</div>
+          <div id="deviceSettingsForm" style="display:none;gap:14px;flex-wrap:wrap;align-items:center;margin-top:10px">
+            <label style="display:inline-flex;gap:8px;align-items:center"><input id="chkDeviceApprovalMode" type="checkbox" /> Approval mode ON</label>
+            <label style="display:inline-flex;gap:8px;align-items:center">Device limit <input id="inDeviceLimit" class="search-input" style="width:90px" type="number" min="1" max="100" step="1" value="2" /></label>
+            <button type="button" id="btnSaveDeviceSettings" class="btn btn-emerald">Save Settings</button>
+          </div>
+        </div>
+      </section>
+
       <section id="view-licenses" class="view-section hidden">
         <div class="page-head">
           <div>
@@ -1745,6 +1805,7 @@
           sec.classList.toggle('hidden', sec.id !== `view-${v}`);
         });
         if (v === 'renewals') loadRenewals().catch(() => {});
+        if (v === 'devices') loadDevices().catch(() => {});
         if (v === 'backups') loadBackups().catch(() => {});
       }
 
@@ -1819,6 +1880,116 @@
         });
       });
       document.getElementById('btnRefreshRenewals')?.addEventListener('click', () => loadRenewals().catch(() => {}));
+
+      // ---- Device Approvals (master review of /api/devices/register) ----
+      let currentDeviceStatus = 'pending';
+      let currentDeviceDomainFilter = '';
+      let deviceSettingsDomain = '';
+
+      async function loadDeviceBadge() {
+        const badge = document.getElementById('navDeviceBadge');
+        if (!badge) return;
+        const out = await apiFetch('/api/saas/admin/devices?status=pending');
+        badge.textContent = String(out.pendingCount ?? (out.devices || []).length);
+      }
+
+      async function decideDevice(id, action, row) {
+        const labels = { approve: 'Approve', reject: 'Reject', block: 'Block', unblock: 'Unblock' };
+        const extra = action === 'block' ? ' The device will be denied immediately (data stays safe).' : action === 'approve' ? ' The software will start working on this PC.' : '';
+        const ok = window.confirm(`${labels[action]} device "${row.deviceName || row.deviceId}" (${row.platform}) for ${row.domain}?${extra}`);
+        if (!ok) return;
+        await apiFetch(`/api/saas/admin/devices/${id}/${action}`, { method: 'POST', body: JSON.stringify({}) });
+        await loadDevices();
+      }
+
+      async function loadDevices() {
+        const tb = document.getElementById('tbodyDevices');
+        if (!tb) return;
+        const qs = new URLSearchParams({ status: currentDeviceStatus });
+        if (currentDeviceDomainFilter) qs.set('domain', currentDeviceDomainFilter);
+        const out = await apiFetch(`/api/saas/admin/devices?${qs.toString()}`);
+        const rows = out.devices || [];
+        document.getElementById('deviceMeta').textContent = `${rows.length} device(s) · ${currentDeviceStatus} · ${out.pendingCount ?? 0} pending total`;
+        document.getElementById('deviceEmpty').style.display = rows.length ? 'none' : '';
+        tb.replaceChildren();
+        rows.forEach((r) => {
+          const tr = el('tr');
+          const thDev = el('th', '', null);
+          thDev.appendChild(el('div', '', r.deviceName || 'Device'));
+          thDev.appendChild(el('div', 'tl-meta', String(r.deviceId || '').slice(0, 18)));
+          tr.appendChild(thDev);
+          tr.appendChild(el('td', 'mono', r.domain || '-', 'Tenant Domain'));
+          tr.appendChild(el('td', '', r.clientName || '-', 'Client'));
+          const tdPr = el('td', '', null, 'Product'); tdPr.appendChild(el('span', 'tag tag-prod', r.productCode || '-')); tr.appendChild(tdPr);
+          tr.appendChild(el('td', '', r.platform || '-', 'Platform'));
+          tr.appendChild(el('td', '', r.firstSeen ? fmtDateTime(r.firstSeen) : '-', 'First Seen'));
+          tr.appendChild(el('td', '', r.lastSeen ? fmtDateTime(r.lastSeen) : '-', 'Last Seen'));
+          const tdSt = el('td', '', null, 'Status');
+          tdSt.appendChild(el('span', `tag tag-${r.status === 'pending' ? 'trial' : r.status === 'approved' ? 'active' : 'revoked'}`, r.status || '-'));
+          if (r.decidedBy) tdSt.appendChild(el('div', 'tl-meta', `${r.decidedBy}${r.decidedAt ? ' · ' + fmtDateTime(r.decidedAt) : ''}`));
+          tr.appendChild(tdSt);
+          const tdAct = el('td', '', null, 'Decision');
+          const actRow = el('div', 'act-row');
+          const addBtn = (label, action, cls) => {
+            const b = el('button', cls || 'btn btn-sm', label);
+            b.type = 'button';
+            b.addEventListener('click', () => decideDevice(r.id, action, r).catch((e) => window.alert(e.message || 'Action failed')));
+            actRow.appendChild(b);
+          };
+          if (r.status === 'pending') { addBtn('Approve', 'approve', 'btn btn-sm btn-emerald'); addBtn('Reject', 'reject'); addBtn('Block', 'block'); }
+          else if (r.status === 'approved') { addBtn('Block', 'block'); }
+          else if (r.status === 'blocked') { addBtn('Unblock', 'unblock', 'btn btn-sm btn-emerald'); }
+          else if (r.status === 'rejected') { addBtn('Approve', 'approve', 'btn btn-sm btn-emerald'); addBtn('Block', 'block'); }
+          tdAct.appendChild(actRow);
+          tr.appendChild(tdAct);
+          tb.appendChild(tr);
+        });
+        loadDeviceBadge().catch(() => {});
+      }
+
+      async function loadDeviceSettings() {
+        const domain = (document.getElementById('inDeviceSettingsDomain')?.value || '').trim().toLowerCase();
+        const body = document.getElementById('deviceSettingsBody');
+        const form = document.getElementById('deviceSettingsForm');
+        if (!domain) { if (body) body.textContent = 'Enter a tenant domain first.'; return; }
+        const out = await apiFetch(`/api/saas/admin/device-settings?domain=${encodeURIComponent(domain)}`);
+        deviceSettingsDomain = out.domain || domain;
+        const counts = out.counts || {};
+        if (body) {
+          body.textContent = `${out.clientName || out.domain} (${out.productCode || '-'}) — approval ${out.approvalMode ? 'ON' : 'OFF'}${out.grandfathered ? ' · grandfathered (pre-21-Dec tenant)' : ''} · source: ${out.settingsSource} · approved PCs: ${out.approvedCount}/${out.deviceLimit} · pending: ${counts.pending || 0} · blocked: ${counts.blocked || 0}`;
+        }
+        const chk = document.getElementById('chkDeviceApprovalMode');
+        const lim = document.getElementById('inDeviceLimit');
+        if (chk) chk.checked = out.approvalMode === true;
+        if (lim) lim.value = String(out.deviceLimit || 2);
+        if (form) form.style.display = 'flex';
+      }
+
+      async function saveDeviceSettings() {
+        if (!deviceSettingsDomain) return;
+        const approvalMode = document.getElementById('chkDeviceApprovalMode')?.checked === true;
+        const deviceLimit = parseInt(document.getElementById('inDeviceLimit')?.value || '2', 10);
+        const ok = window.confirm(`Save device settings for ${deviceSettingsDomain}? Approval ${approvalMode ? 'ON — new PCs will wait for approval' : 'OFF — new PCs auto-approve'}, limit ${deviceLimit} PC(s).`);
+        if (!ok) return;
+        await apiFetch('/api/saas/admin/device-settings', { method: 'POST', body: JSON.stringify({ domain: deviceSettingsDomain, approvalMode, deviceLimit }) });
+        await loadDeviceSettings();
+        await loadDevices();
+      }
+
+      document.querySelectorAll('#deviceStatusTabs .sub-tab').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          document.querySelectorAll('#deviceStatusTabs .sub-tab').forEach((t) => t.setAttribute('aria-selected', t === tab ? 'true' : 'false'));
+          currentDeviceStatus = tab.dataset.devSt || 'pending';
+          loadDevices().catch(() => {});
+        });
+      });
+      document.getElementById('btnRefreshDevices')?.addEventListener('click', () => loadDevices().catch(() => {}));
+      document.getElementById('btnDeviceDomainFilter')?.addEventListener('click', () => {
+        currentDeviceDomainFilter = (document.getElementById('inDeviceDomainFilter')?.value || '').trim().toLowerCase();
+        loadDevices().catch(() => {});
+      });
+      document.getElementById('btnLoadDeviceSettings')?.addEventListener('click', () => loadDeviceSettings().catch((e) => window.alert(e.message || 'Load failed')));
+      document.getElementById('btnSaveDeviceSettings')?.addEventListener('click', () => saveDeviceSettings().catch((e) => window.alert(e.message || 'Save failed')));
 
       // ---- Daily Backups (tenant snapshots) ----
       let currentBackupStore = '';
@@ -2701,6 +2872,7 @@
 
       async function refreshAll() {
         loadRenewBadge().catch(() => {});
+        loadDeviceBadge().catch(() => {});
         const product = document.getElementById('productFilter').value;
         const days = document.getElementById('daysRange').value;
         const q = document.getElementById('globalSearch').value.trim();
