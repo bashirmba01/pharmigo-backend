@@ -80,6 +80,47 @@ const kid = r.json?.data?.students?.[0];
 console.log('school sync pin stripped:', kid?.pin === undefined, 'pinHash kept:', kid?.pinHash === 'h');
 if (kid?.pin !== undefined) throw new Error('plaintext pin must be stripped');
 
+// ── Humraz Rice (RICE) ──
+r = await call('GET', '/api/saas/status?domain=fake-rice.humraz.mbasofthub.com&product=RICE');
+console.log('fake rice tenant status exists:', r.json?.exists, r.json?.status);
+if (r.json?.exists !== false) throw new Error('fake rice tenant must be exists:false');
+
+r = await call('POST', '/api/saas/demo-request', {
+  productCode: 'RICE', ownerName: 'Boot Rice Owner', shopName: 'Boot Rice Commission',
+  phone: '03009998866', email: 'bootrice@example.com', city: 'Quetta', adminPassword: 'BootPass#123',
+});
+console.log('rice signup:', r.status, r.json?.demoDomain, r.json?.demoUrl);
+if (!r.json?.ok || !r.json?.token) throw new Error('rice signup failed');
+if (r.json.demoDomain !== 'boot-rice-commission.humraz.mbasofthub.com') throw new Error('rice tenant must mint under humraz host');
+if (!String(r.json.licenseKey || '').startsWith('MBA-SAAS-RICE-')) throw new Error('rice trial license key missing');
+const riceDomain = r.json.demoDomain; const riceToken = r.json.token;
+
+r = await call('GET', `/api/rice/sync?tenant=${riceDomain}`);
+console.log('rice sync no token:', r.status);
+if (r.status !== 401) throw new Error('rice sync without token must be 401');
+
+r = await call('GET', `/api/rice/sync?tenant=${riceDomain}`, null, { Authorization: `Bearer ${riceToken}` });
+console.log('rice seed katoti aarhat:', r.json?.data?.settings?.katoti?.aarhatPct, 'gudam:', r.json?.data?.godowns?.[0]?.name);
+if (r.json?.data?.settings?.katoti?.aarhatPct !== 2.5) throw new Error('rice tenant seed katoti defaults missing');
+if (r.json?.data?.godowns?.[0]?.name !== 'Gudam 1') throw new Error('rice tenant seed Gudam missing');
+
+r = await call('POST', `/api/rice/update?tenant=${riceDomain}`, { tables: { aamad: [{ id: 'lot-1', bori: 40 }], munshis: [{ id: 'm1', pin: '1234', pinHash: 'h' }] } }, { Authorization: `Bearer ${riceToken}` });
+console.log('rice update with token:', r.status, r.json?.ok);
+if (r.status !== 200) throw new Error('rice update with token failed');
+
+r = await call('GET', `/api/rice/sync?tenant=${riceDomain}`, null, { Authorization: `Bearer ${riceToken}` });
+console.log('rice sync aamad bori:', r.json?.data?.aamad?.[0]?.bori, 'pin stripped:', r.json?.data?.munshis?.[0]?.pin === undefined);
+if (r.json?.data?.aamad?.[0]?.bori !== 40) throw new Error('rice sync round-trip failed');
+if (r.json?.data?.munshis?.[0]?.pin !== undefined) throw new Error('rice plaintext pin must be stripped');
+
+r = await call('GET', `/api/saas/status?domain=${riceDomain}&product=RICE`);
+console.log('rice status:', r.json?.exists, r.json?.productCode, r.json?.isLocked);
+if (r.json?.exists !== true || r.json?.productCode !== 'RICE' || r.json?.isLocked !== false) throw new Error('rice tenant status wrong');
+
+r = await call('POST', '/api/saas/renew-request', { domain: riceDomain, months: 1, paymentRef: 'BOOT-REF' }, { Authorization: `Bearer ${riceToken}` });
+console.log('rice renew request:', r.status, r.json?.status);
+if (r.status !== 201 || r.json?.status !== 'pending') throw new Error('rice renew request failed');
+
 console.log('BOOT SMOKE PASS');
 child.kill();
 await server.stop();
