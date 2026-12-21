@@ -3,6 +3,7 @@ import 'dotenv/config';
 import pg from 'pg';
 import { initDesktopLicensingSchema } from './desktop_licensing.js';
 import { initAnalyticsAndDemoSchema } from './analytics_and_demos.js';
+import { initDeviceSchema } from './devices.js';
 import { TENANT_SNAPSHOTS_SQL, TENANT_SNAPSHOTS_INDEX_SQL } from './snapshots.js';
 const { Pool } = pg;
 
@@ -814,5 +815,6 @@ export async function initSchema() {
 
   await initDesktopLicensingSchema(query);
   await initAnalyticsAndDemoSchema(query);
+  await initDeviceSchema(query);
   console.log('✅ Master Schema Initialized: Pharmigo Multi-Tenant SaaS, Restaurant, School, Shoppigo, Humraz Rice & MBA Desktop Licensing Active');
 }
