@@ -16,6 +16,7 @@ import { mountDesktopAndAdminRoutes } from './desktop_licensing.js';
 import { mountSaasAiRoutes } from './saasAiCopilot.js';
 import { mountAnalyticsAndDemoRoutes } from './analytics_and_demos.js';
 import { mountSynvoiceProxyRoutes } from './synvoice_proxy.js';
+import { createDeviceGate, mountDeviceRoutes } from './devices.js';
 import { sendOtpEmail, validateResendConfig, logResendBootStatus } from './otpMail.js';
 import {
   resolveJwtSecret, timingSafeEqualStr, createRateLimiter,
@@ -337,7 +338,17 @@ const tenantAuth = createTenantAuth({
   audit: (req, ev, dom, det) => auditLog(query, req, ev, dom, det),
 });
 const authenticateToken = tenantAuth.requireUser;
-const requireTenant = (getDomain) => tenantAuth.requireTenantDomain(getDomain || ((req) => getTenantFromReq(req)));
+// Device approval gate runs right after tenant auth on every
+// requireTenant route (sync/data): desktop devices must be approved
+// in the master admin panel; web devices auto-approve. See devices.js.
+const deviceGate = createDeviceGate({
+  query,
+  audit: (req, ev, dom, det) => auditLog(query, req, ev, dom, det),
+});
+const requireTenant = (getDomain) => {
+  const tenantMw = tenantAuth.requireTenantDomain(getDomain || ((req) => getTenantFromReq(req)));
+  return (req, res, next) => tenantMw(req, res, (err) => (err ? next(err) : deviceGate(req, res, next)));
+};
 
 // Rate limiters for credential endpoints
 const loginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 15, keyFn: (req) => `${req.ip || ''}:${String(req.body?.username || '').toLowerCase()}` });
@@ -3648,6 +3659,16 @@ mountAnalyticsAndDemoRoutes(app, {
   seedRiceTenantDefaults,
 });
 mountSaasAiRoutes(app, { query, normalizeTenant, requireTenant, createRateLimiter });
+// Device approval registry: tenant register/status + master admin
+// approve/reject/block/unblock + per-tenant mode/limit (devices.js).
+mountDeviceRoutes(app, {
+  query,
+  resolveAuth: tenantAuth.resolveAuth,
+  isMasterAuthorized,
+  normalizeTenant,
+  audit: (req, ev, dom, det) => auditLog(query, req, ev, dom, det),
+  deviceLimiter: createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60 }),
+});
 const adminPublicDir = path.resolve(__dirname_idx, '..', 'public', 'admin');
 app.get('/admin', (_req, res) => res.sendFile(path.join(adminPublicDir, 'index.html')));
 app.use('/admin', express.static(adminPublicDir));
