@@ -26,7 +26,7 @@ store.domains.set(DOMAIN, {
 store.demoRequests.push({
   id: 1, product_code: 'SCH', demo_domain: DOMAIN, shop_name: 'Test School', owner_name: 'Owner',
   phone: '03001234567', email: 'owner@example.com', city: 'Quetta',
-  admin_user: 'admin', admin_pass_hash: hashTenantSecret(DOMAIN, 'OldPass#123'),
+  admin_user: 'principal', admin_pass_hash: hashTenantSecret(DOMAIN, 'OldPass#123'),
   recovery_key_hash: hashTenantSecret(DOMAIN, RECOVERY_KEY),
   status: 'trial_active', created_at: new Date().toISOString(),
 });
@@ -170,8 +170,13 @@ test('recovery key is single-use: rotates after password reset', async () => {
   r = await call('POST', '/api/saas/verify-recovery', { domain: DOMAIN, recoveryKey: newKey, productCode: 'SCH' });
   assert.equal(r.status, 200);
 
-  // New password logs in and returns a tenant token
+  // Regression (2026-12-26 live QA): reset WITHOUT username must keep the
+  // custom signup username ('principal'), not rename it to 'admin'.
+  assert.equal(store.demoRequests[0].admin_user, 'principal');
   r = await call('POST', '/api/saas/verify-tenant-login', { domain: DOMAIN, username: 'admin', password: 'NewPass#456' });
+  assert.equal(r.json.authenticated, false);
+  // New password logs in with the original username and returns a tenant token
+  r = await call('POST', '/api/saas/verify-tenant-login', { domain: DOMAIN, username: 'principal', password: 'NewPass#456' });
   assert.equal(r.json.authenticated, true);
   assert.ok(r.json.token);
   assert.equal(r.json.token, r.json.tenantToken);
