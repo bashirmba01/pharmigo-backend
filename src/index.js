@@ -1413,7 +1413,7 @@ app.post('/api/saas/verify-tenant-login', loginLimiter.middleware, async (req, r
     ).catch(() => ({ rows: [] }));
     const row = r.rows[0];
     if (!row || !row.admin_pass_hash) {
-      return res.json({ ok: true, authenticated: false, hasCloudAccount: false });
+      return res.json({ ok: true, authenticated: false, hasCloudAccount: false, message: 'Ye shop/tenant nahi mila — tenant ka naam check karein (masalan myshop.humraz.mbasofthub.com).' });
     }
     const trimCheck = verifyTenantSecret(domain, password, row.admin_pass_hash);
     const rawCheck = verifyTenantSecret(domain, rawPassword, row.admin_pass_hash);
@@ -1444,7 +1444,7 @@ app.post('/api/saas/verify-tenant-login', loginLimiter.middleware, async (req, r
       });
     }
     auditLog(query, req, 'tenant_login_failed', domain, { username }).catch(() => {});
-    return res.json({ ok: true, authenticated: false, hasCloudAccount: true });
+    return res.json({ ok: true, authenticated: false, hasCloudAccount: true, message: 'Username ya password ghalat hai. Password bhool gaye hain to Recovery Key se reset karein.' });
   } catch (err) {
     return res.status(500).json({ ok: false, authenticated: false, error: 'Login verification failed' });
   }
