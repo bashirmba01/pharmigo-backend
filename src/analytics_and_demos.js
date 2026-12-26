@@ -445,7 +445,7 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
           [candidates, preferred]
         );
         const reqRow = await query(
-          `SELECT id, request_code, recovery_key_hash, phone, demo_domain, demo_url, status, trial_expires_at FROM mba_demo_requests
+          `SELECT id, request_code, recovery_key_hash, phone, demo_domain, demo_url, status, trial_expires_at, admin_user FROM mba_demo_requests
             WHERE LOWER(demo_domain) = ANY($1::text[])
             ORDER BY (LOWER(demo_domain) = $2) DESC, created_at DESC LIMIT 1`,
           [candidates, preferred]
@@ -488,7 +488,7 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
           trialGranted: prev.status === 'trial_active',
           trialAlreadyUsed: true,
           expiresAt: prev.trial_expires_at ? String(prev.trial_expires_at).slice(0, 10) : null,
-          adminUsername: customUser,
+          adminUsername: prev.admin_user || customUser,
           message: `Your portal for "${shopName}" already exists. Login with your password, or use Forgot Password with your Recovery Key.`,
         });
       };
