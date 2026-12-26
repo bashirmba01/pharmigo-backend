@@ -1450,6 +1450,52 @@ app.post('/api/saas/verify-tenant-login', loginLimiter.middleware, async (req, r
   }
 });
 
+// Self-service Recovery Key rotation: a logged-in Malik who lost (or never
+// saw) their Recovery Key mints a new one by proving the current tenant
+// admin credentials (same check as verify-tenant-login). The new key
+// invalidates every previous key for the domain; only its hash is stored
+// and the value is returned ONCE here, never logged. No Master Secret.
+app.post('/api/saas/rotate-recovery-key', loginLimiter.middleware, async (req, res) => {
+  try {
+    const domain = normalizeTenant(req.body?.domain || '');
+    const username = String(req.body?.username || '').trim().toLowerCase();
+    const rawPassword = String(req.body?.password || '');
+    const password = rawPassword.trim();
+    if (!domain || !username || !password) {
+      return res.status(401).json({ ok: false, error: 'Invalid credentials.' });
+    }
+    const r = await query(
+      `SELECT id, admin_user, admin_pass_hash, product_code FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
+      [domain.toLowerCase()]
+    ).catch(() => ({ rows: [] }));
+    const row = r.rows[0];
+    const userOk = !!row && (!row.admin_user || String(row.admin_user).trim().toLowerCase() === username);
+    const passOk = !!row?.admin_pass_hash
+      && (verifyTenantSecret(domain, password, row.admin_pass_hash).ok
+        || verifyTenantSecret(domain, rawPassword, row.admin_pass_hash).ok);
+    if (!userOk || !passOk) {
+      auditLog(query, req, 'recovery_key_rotate_failed', domain, { username }).catch(() => {});
+      return res.status(401).json({ ok: false, error: 'Invalid credentials.' });
+    }
+    const productCode = canonicalSaasProduct(row.product_code || 'PHM');
+    const recoveryKey = `MBA-REC-${productCode}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    // Invalidate old keys everywhere verify-recovery looks, then store the
+    // new hash on the latest request row.
+    await query(
+      `UPDATE mba_demo_requests SET recovery_key_hash = '', updated_at = now() WHERE LOWER(demo_domain) = $1 AND id <> $2`,
+      [domain.toLowerCase(), row.id]
+    );
+    await query(
+      `UPDATE mba_demo_requests SET recovery_key_hash = $1, updated_at = now() WHERE id = $2`,
+      [hashTenantSecret(domain, recoveryKey), row.id]
+    );
+    auditLog(query, req, 'recovery_key_rotated', domain, { user: row.admin_user || 'admin' }).catch(() => {});
+    return res.json({ ok: true, recoveryKey, domain, note: 'Store this key now — it is shown once and only its hash is kept.' });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: 'Recovery key rotation failed' });
+  }
+});
+
 // Tenant token refresh: exchange a valid tenant token or the tenant's
 // stored license key for a fresh 30d tenant_session JWT. Lets web clients
 // keep cloud sync alive without re-entering the owner password (Restaurant

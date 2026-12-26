@@ -324,3 +324,68 @@ test('admin action reissue_recovery_key: auth required, key verifies, old dies',
   assert.ok(auditBlob.includes('admin_demo_requests_action'));
   assert.ok(!auditBlob.includes(r.json.recoveryKey), 'audit never contains key value');
 });
+
+// ── Self-service rotate-recovery-key (tenant-authenticated) ──────────────
+const ROT_DOMAIN = 'qa-rotate.pharma.mbasofthub.com';
+const ROT_OLD_KEY = 'MBA-REC-PHM-ROTOLD01';
+const ROT_PASS = 'RotateDummy#42';
+// Older row for the same domain still holding a key hash — rotation must clear it.
+store.demoRequests.push({
+  id: nextId++, request_code: 'REQ-PHM-ROT000', product_code: 'PHM', demo_domain: ROT_DOMAIN,
+  demo_url: '', status: 'trial_active', phone: '', admin_user: 'malik',
+  admin_pass_hash: '', recovery_key_hash: hashTenantSecret(ROT_DOMAIN, 'MBA-REC-PHM-ROTOLD02'),
+  created_at: new Date(Date.now() - 86400000).toISOString(),
+});
+store.demoRequests.push({
+  id: nextId++, request_code: 'REQ-PHM-ROT001', product_code: 'PHM', demo_domain: ROT_DOMAIN,
+  demo_url: `https://pharma.mbasofthub.com/?tenant=${ROT_DOMAIN}`, status: 'trial_active',
+  phone: '03001112222', admin_user: 'malik', admin_pass_hash: hashTenantSecret(ROT_DOMAIN, ROT_PASS),
+  recovery_key_hash: hashTenantSecret(ROT_DOMAIN, ROT_OLD_KEY), created_at: new Date().toISOString(),
+});
+
+
+test('rotate-recovery-key: wrong password rejected, old key still valid, no key minted', async () => {
+  const r = await call('POST', '/api/saas/rotate-recovery-key', { domain: ROT_DOMAIN, username: 'malik', password: 'WrongPass#1' });
+  assert.equal(r.status, 401);
+  assert.equal(r.json.ok, false);
+  assert.equal(r.json.recoveryKey, undefined);
+  const v = await call('POST', '/api/saas/verify-recovery', { domain: ROT_DOMAIN, recoveryKey: ROT_OLD_KEY, productCode: 'PHM' });
+  assert.equal(v.json.verified, true, 'old key untouched after failed rotation');
+});
+
+test('rotate-recovery-key: unknown domain and missing credentials rejected generically', async () => {
+  const unknown = await call('POST', '/api/saas/rotate-recovery-key', { domain: 'no-such-tenant-zz.pharma.mbasofthub.com', username: 'malik', password: ROT_PASS });
+  assert.equal(unknown.status, 401);
+  assert.equal(unknown.json.recoveryKey, undefined);
+  const missing = await call('POST', '/api/saas/rotate-recovery-key', { domain: ROT_DOMAIN });
+  assert.equal(missing.status, 401);
+  const wrongUser = await call('POST', '/api/saas/rotate-recovery-key', { domain: ROT_DOMAIN, username: 'notmalik', password: ROT_PASS });
+  assert.equal(wrongUser.status, 401);
+});
+
+test('rotate-recovery-key: correct password mints new key, old keys rejected, audit has no key/password', async () => {
+  const r = await call('POST', '/api/saas/rotate-recovery-key', { domain: ROT_DOMAIN, username: 'malik', password: ROT_PASS });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.ok, true);
+  assert.equal(r.json.domain, ROT_DOMAIN);
+  const newKey = r.json.recoveryKey;
+  assert.ok(newKey && newKey.startsWith('MBA-REC-PHM-'));
+  assert.notEqual(newKey, ROT_OLD_KEY);
+
+  const rows = store.demoRequests.filter((x) => x.demo_domain === ROT_DOMAIN);
+  assert.ok(rows.every((x) => !x.recovery_key_hash || !x.recovery_key_hash.includes(newKey)), 'only hash stored');
+  assert.equal(rows.filter((x) => x.recovery_key_hash).length, 1, 'exactly one live key hash, older rows cleared');
+
+  const vNew = await call('POST', '/api/saas/verify-recovery', { domain: ROT_DOMAIN, recoveryKey: newKey, productCode: 'PHM' });
+  assert.equal(vNew.json.verified, true, 'new key verifies');
+  assert.equal(vNew.json.method, 'recovery_key');
+  const vOld = await call('POST', '/api/saas/verify-recovery', { domain: ROT_DOMAIN, recoveryKey: ROT_OLD_KEY, productCode: 'PHM' });
+  assert.equal(vOld.json.verified, false, 'old key rejected after rotation');
+  const vOlder = await call('POST', '/api/saas/verify-recovery', { domain: ROT_DOMAIN, recoveryKey: 'MBA-REC-PHM-ROTOLD02', productCode: 'PHM' });
+  assert.equal(vOlder.json.verified, false, 'older-row key rejected after rotation');
+
+  const auditBlob = JSON.stringify(store.activity);
+  assert.ok(auditBlob.includes('recovery_key_rotated'));
+  assert.ok(!auditBlob.includes(newKey), 'audit never contains key value');
+  assert.ok(!auditBlob.includes(ROT_PASS), 'audit never contains password');
+});
