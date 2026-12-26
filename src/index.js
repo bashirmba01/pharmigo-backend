@@ -1611,7 +1611,13 @@ app.post('/api/saas/renew-request', renewLimiter.middleware, async (req, res) =>
 app.post('/api/saas/update-tenant-password', recoveryLimiter.middleware, async (req, res) => {
   try {
     const domain = normalizeTenant(req.body?.domain || '');
-    const username = String(req.body?.username || 'admin').trim().toLowerCase().slice(0, 40) || 'admin';
+    // Username is OPTIONAL: several frontends (Pharmigo recovery reset)
+    // send only domain+recoveryToken+newPassword. Defaulting to 'admin'
+    // here silently RENAMED a custom signup username (e.g. 'principal')
+    // to 'admin' on reset, so the owner's chosen username stopped
+    // logging in. Keep the existing admin_user when none is sent;
+    // 'admin' is only the first-provisioning fallback below.
+    const requestedUsername = String(req.body?.username || '').trim().toLowerCase().slice(0, 40);
     const currentPassword = String(req.body?.currentPassword || '').trim();
     const recoveryToken = String(req.body?.recoveryToken || '').trim();
     const newPassword = String(req.body?.newPassword || '').trim().slice(0, 64);
@@ -1650,11 +1656,11 @@ app.post('/api/saas/update-tenant-password', recoveryLimiter.middleware, async (
           `REQ-REC-${crypto.randomBytes(3).toString('hex').toUpperCase()}`, productCode,
           dom.client_name || 'Administrator', dom.client_name || domain,
           domain.split('.')[0] || 'portal', domain, `https://${domain}/`,
-          username, nextHash, hashTenantSecret(domain, recoveryKey), clientIp(req),
+          requestedUsername || 'admin', nextHash, hashTenantSecret(domain, recoveryKey), clientIp(req),
         ]
       );
       auditLog(query, req, 'tenant_admin_provisioned', domain, { method: tokenMethod }).catch(() => {});
-      return res.json({ ok: true, updated: true, provisioned: true, adminUser: username, recoveryKey });
+      return res.json({ ok: true, updated: true, provisioned: true, adminUser: requestedUsername || 'admin', recoveryKey });
     }
 
     if (row.admin_pass_hash && !tokenOk) {
@@ -1666,6 +1672,7 @@ app.post('/api/saas/update-tenant-password', recoveryLimiter.middleware, async (
       }
     }
 
+    const username = requestedUsername || String(row.admin_user || 'admin').trim().toLowerCase() || 'admin';
     // Recovery keys are single-use: rotate after a recovery-key reset.
     let rotatedRecoveryKey = '';
     if (tokenMethod === 'recovery_key') {
