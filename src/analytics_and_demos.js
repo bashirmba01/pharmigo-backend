@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { createRateLimiter, decideSlugAction, buildSaasLicenseKey, hashTenantSecret, isEquivalentTenantDomain, tenantDomainSlug } from './auth.js';
+import { cleanHardwareId, checkHardwareTrial, recordHardwareTrial } from './hardware.js';
 
 const VISITOR_GEO_CACHE = new Map();
 
@@ -496,6 +497,36 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
       const baseSlug = slugifyShopName(shopName);
       let shopSlug = baseSlug;
       let demoDomain = normalizeDemoDomain(`${shopSlug}.${portalHost}`);
+      // Desktop trial hardware gate (2026-12-28): one free trial per PC
+      // per product, in addition to per-IP. Web signup (no hardwareId)
+      // is unchanged. Returning to the same shop is always allowed.
+      const trialHardwareId = cleanHardwareId(body.hardwareId || req.headers['x-mba-hardware-id']);
+      if (trialHardwareId) {
+        const hwTrial = await checkHardwareTrial(query, { hardwareId: trialHardwareId, productCode, domain: demoDomain });
+        const claimedSlug = hwTrial.existingDomain ? tenantDomainSlug(hwTrial.existingDomain) : '';
+        const sameShopFamily = claimedSlug === baseSlug || claimedSlug.startsWith(`${baseSlug}-`);
+        if (!hwTrial.ok && !sameShopFamily) {
+          return res.json({
+            ok: true,
+            status: 'hardware_trial_claimed',
+            code: hwTrial.code,
+            portalReady: false,
+            approvalRequired: true,
+            trialGranted: false,
+            trialAlreadyUsed: true,
+            productCode,
+            shopName,
+            demoDomain,
+            existingTrialDomain: hwTrial.existingDomain || '',
+            existingTrial: {
+              slug: claimedSlug || null,
+              domain: hwTrial.existingDomain || null,
+              expiresAt: hwTrial.expiresAt ? String(hwTrial.expiresAt).slice(0, 10) : null,
+            },
+            message: hwTrial.message,
+          });
+        }
+      }
       let slugLookup = await lookupSlug(shopSlug);
       if (slugLookup.decision.action === 'reuse_existing_request') {
         return reuseExistingResponse(slugLookup.existingRequest);
@@ -653,6 +684,12 @@ function hashSecret(domain, secret) {
       // so the first portal pull is a working shop, not a blank app.
       // ON CONFLICT DO NOTHING inside the seeder — repeat/returning
       // signups never clobber live tenant data.
+      if (trialGranted && trialHardwareId) {
+        await recordHardwareTrial(query, {
+          hardwareId: trialHardwareId, productCode, domain: demoDomain,
+          expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
+        });
+      }
       if (trialGranted && productCode === 'RICE' && typeof seedRiceTenantDefaults === 'function') {
         await seedRiceTenantDefaults(query, demoDomain, shopName).catch(() => {});
       }
