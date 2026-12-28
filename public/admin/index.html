@@ -1208,6 +1208,30 @@
             <button type="button" id="btnSaveDeviceSettings" class="btn btn-emerald">Save Settings</button>
           </div>
         </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div>
+              <h3>Hardware-Bound License (PC Lock)</h3>
+              <span class="kpi-sub">License pehle PC se bandh jata hai (default 1 PC, zyada se zyada 2). Customer PC badle to yahan se Hardware Reset / Transfer karein — phir license naye PC par activate hoga. Short hash hi dikhta hai.</span>
+            </div>
+            <button type="button" id="btnRefreshHardware" class="btn btn-sm">Refresh</button>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+            <input id="inHardwareDomainFilter" class="search-input" style="flex:1;min-width:220px" type="text" placeholder="Filter by tenant domain (e.g. humraz)..." />
+            <button type="button" id="btnHardwareDomainFilter" class="btn btn-sm">Filter</button>
+          </div>
+          <div tabindex="0" role="region" class="table-wrapper">
+            <table>
+              <thead>
+                <tr><th>Tenant Domain</th><th>PC (Hardware)</th><th>Device Name</th><th>Bound</th><th>Last Seen</th><th>PC Limit</th><th>Action</th></tr>
+              </thead>
+              <tbody id="tbodyHardware"></tbody>
+            </table>
+          </div>
+          <div id="hardwareEmpty" class="kpi-sub" style="padding:12px">Abhi koi hardware binding nahi hai.</div>
+          <div id="hardwareTrials" class="kpi-sub" style="padding:4px 2px"></div>
+        </div>
       </section>
 
       <section id="view-licenses" class="view-section hidden">
@@ -1805,7 +1829,7 @@
           sec.classList.toggle('hidden', sec.id !== `view-${v}`);
         });
         if (v === 'renewals') loadRenewals().catch(() => {});
-        if (v === 'devices') loadDevices().catch(() => {});
+        if (v === 'devices') { loadDevices().catch(() => {}); loadHardware().catch(() => {}); }
         if (v === 'backups') loadBackups().catch(() => {});
       }
 
@@ -1990,6 +2014,57 @@
       });
       document.getElementById('btnLoadDeviceSettings')?.addEventListener('click', () => loadDeviceSettings().catch((e) => window.alert(e.message || 'Load failed')));
       document.getElementById('btnSaveDeviceSettings')?.addEventListener('click', () => saveDeviceSettings().catch((e) => window.alert(e.message || 'Save failed')));
+
+
+      // ---- Hardware-bound license (PC lock) ----
+      async function loadHardware() {
+        const tb = document.getElementById('tbodyHardware');
+        if (!tb) return;
+        const filter = (document.getElementById('inHardwareDomainFilter')?.value || '').trim().toLowerCase();
+        const qs = filter ? `?domain=${encodeURIComponent(filter)}` : '';
+        const out = await apiFetch(`/api/saas/admin/hardware${qs}`);
+        const rows = out.bindings || [];
+        document.getElementById('hardwareEmpty').style.display = rows.length ? 'none' : '';
+        tb.replaceChildren();
+        rows.forEach((r) => {
+          const tr = el('tr');
+          tr.appendChild(el('td', 'mono', r.domain || '-', 'Tenant Domain'));
+          tr.appendChild(el('td', 'mono', r.hardwareShort || '-', 'PC (Hardware)'));
+          tr.appendChild(el('td', '', r.deviceName || '-', 'Device Name'));
+          tr.appendChild(el('td', '', r.boundAt ? fmtDateTime(r.boundAt) : '-', 'Bound'));
+          tr.appendChild(el('td', '', r.lastSeenAt ? fmtDateTime(r.lastSeenAt) : '-', 'Last Seen'));
+          const tdLim = el('td', '', null, 'PC Limit');
+          const sel = document.createElement('select');
+          sel.className = 'search-input';
+          [1, 2].forEach((n) => { const o = document.createElement('option'); o.value = String(n); o.textContent = `${n} PC`; sel.appendChild(o); });
+          sel.value = String(r.hardwareLimit || 1);
+          sel.addEventListener('change', async () => {
+            await apiFetch('/api/saas/admin/hardware/limit', { method: 'POST', body: JSON.stringify({ domain: r.domain, hardwareLimit: parseInt(sel.value, 10) }) });
+            await loadHardware();
+          });
+          tdLim.appendChild(sel);
+          tr.appendChild(tdLim);
+          const tdAct = el('td', '', null, 'Action');
+          const b = el('button', 'btn btn-sm', 'Hardware Reset / Transfer');
+          b.type = 'button';
+          b.addEventListener('click', async () => {
+            const ok = window.confirm(`Hardware Reset / Transfer for ${r.domain}? Purana PC lock khatam ho jayega aur license naye computer par activate ho sakega.`);
+            if (!ok) return;
+            await apiFetch('/api/saas/admin/hardware/reset', { method: 'POST', body: JSON.stringify({ domain: r.domain }) });
+            await loadHardware();
+          });
+          tdAct.appendChild(b);
+          tr.appendChild(tdAct);
+          tb.appendChild(tr);
+        });
+        const trials = out.trials || [];
+        const tBox = document.getElementById('hardwareTrials');
+        if (tBox) tBox.textContent = trials.length
+          ? `Desktop trials (1 per PC): ${trials.map((t) => `${t.hardwareShort} → ${t.domain} (${t.productCode})`).join(' · ')}`
+          : '';
+      }
+      document.getElementById('btnRefreshHardware')?.addEventListener('click', () => loadHardware().catch((e) => window.alert(e.message || 'Load failed')));
+      document.getElementById('btnHardwareDomainFilter')?.addEventListener('click', () => loadHardware().catch((e) => window.alert(e.message || 'Load failed')));
 
       // ---- Daily Backups (tenant snapshots) ----
       let currentBackupStore = '';
