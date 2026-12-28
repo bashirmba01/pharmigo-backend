@@ -17,6 +17,7 @@ import { mountSaasAiRoutes } from './saasAiCopilot.js';
 import { mountAnalyticsAndDemoRoutes } from './analytics_and_demos.js';
 import { mountSynvoiceProxyRoutes } from './synvoice_proxy.js';
 import { createDeviceGate, mountDeviceRoutes } from './devices.js';
+import { DESKTOP_APP_ORIGINS, cleanHardwareId, checkAndBindLicenseHardware, checkHardwareTrial, recordHardwareTrial, mountHardwareAdminRoutes } from './hardware.js';
 import { sendOtpEmail, validateResendConfig, logResendBootStatus } from './otpMail.js';
 import {
   resolveJwtSecret, timingSafeEqualStr, createRateLimiter,
@@ -43,6 +44,9 @@ logResendBootStatus();
 const CORS_EXTRA = String(process.env.CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
 function corsOriginAllowed(origin) {
   if (!origin) return true; // curl / native apps send no Origin
+  // Desktop (Electron) SPA origin — exact match only. Without this the
+  // browser blocks every API call from the exe ("Failed to fetch").
+  if (DESKTOP_APP_ORIGINS.has(origin)) return true;
   try {
     const u = new URL(origin);
     const host = u.hostname.toLowerCase();
@@ -997,6 +1001,19 @@ app.post('/api/saas/start-trial', signupLimiter.middleware, async (req, res) => 
     const clientName = req.body?.clientName || defaultClientNameForProduct(domain, productCode);
     const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64) || '0.0.0.0';
     const userAgent = String(req.headers['user-agent'] || '').slice(0, 200);
+    // Desktop trial: one trial per PC per product (web unchanged).
+    const trialHwId = cleanHardwareId(req.body?.hardwareId || req.headers['x-mba-hardware-id']);
+    if (trialHwId) {
+      const hwTrial = await checkHardwareTrial(query, { hardwareId: trialHwId, productCode: canonProd, domain });
+      if (!hwTrial.ok) {
+        return res.status(403).json({
+          ok: false, code: hwTrial.code, status: 'hardware_trial_claimed',
+          approvalRequired: true, trialGranted: false,
+          existingTrial: { domain: hwTrial.existingDomain || null, expiresAt: hwTrial.expiresAt || null },
+          message: hwTrial.message,
+        });
+      }
+    }
     const geo = await resolveGeoForIp(ipAddr, req);
     const country = geo.country || 'PK';
     let existing = await query(`SELECT * FROM saas_domains WHERE domain = $1`, [domain]);
@@ -1129,6 +1146,9 @@ app.post('/api/saas/start-trial', signupLimiter.middleware, async (req, res) => 
       [canonProd, domain, ipAddr, country, JSON.stringify({ days: 30, city: geo.city || '', region: geo.region || '', scope: 'ip_1_month' })]
     ).catch(() => {});
 
+    if (trialHwId) {
+      await recordHardwareTrial(query, { hardwareId: trialHwId, productCode: canonProd, domain, expiresAt: expDate.toISOString() });
+    }
     const ipRow = insIp.rows[0];
     const evalIp = evaluateIpTrialRow(ipRow);
     res.json({
@@ -1167,6 +1187,17 @@ app.post('/api/saas/activate-key', licenseLimiter.middleware, async (req, res) =
     }
 
     const finalProd = check.productCode || expectedProduct || 'PHM';
+    // Hardware-bound license: desktop activation binds this PC (limit 1,
+    // admin may raise to 2 / reset for transfer). No hardwareId (web)
+    // = grandfathered, never blocked.
+    const hwBind = await checkAndBindLicenseHardware(query, {
+      domain,
+      hardwareId: req.body?.hardwareId || req.headers['x-mba-hardware-id'],
+      deviceName: req.body?.deviceName || req.headers['x-mba-device-name'] || '',
+    });
+    if (!hwBind.ok) {
+      return res.status(403).json({ ok: false, code: hwBind.code, message: hwBind.message });
+    }
     const updated = await query(
       `INSERT INTO saas_domains (domain, client_name, product_code, status, license_key, plan_tier, max_branches, max_counters, expires_at, last_ip, last_country, ping_count, last_seen_at, updated_at)
        VALUES ($1, $2, $3, 'active', $4, $5, $6, $7, $8, $9, $10, 1, now(), now())
@@ -3722,6 +3753,7 @@ mountDeviceRoutes(app, {
   audit: (req, ev, dom, det) => auditLog(query, req, ev, dom, det),
   deviceLimiter: createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60 }),
 });
+mountHardwareAdminRoutes(app, { query, isMasterAuthorized, normalizeTenant });
 const adminPublicDir = path.resolve(__dirname_idx, '..', 'public', 'admin');
 app.get('/admin', (_req, res) => res.sendFile(path.join(adminPublicDir, 'index.html')));
 app.use('/admin', express.static(adminPublicDir));
