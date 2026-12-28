@@ -168,6 +168,42 @@ function verifySaasLicenseKeyServer(keyInput, domain, expectedProduct = '', stor
   return verifySaasLicenseKey(keyInput, domain, expectedProduct, { storedLicenseKey, normalizeTenant });
 }
 
+// ── License key -> shop auto-pehchan (2026-12-28 UX fix) ──────────────────
+// Client ko domain yaad rakhna nahi chahiye: admin-issued key saas_domains
+// par shop ke sath stored hoti hai, is liye sirf key se shop mil jati hai.
+// Key rakhne wala hi shop ka naam/domain dekh sakta hai (key hi saboot hai);
+// ghalat/na-mojood key par kuch reveal nahi hota (generic error).
+const GENERIC_KEY_FAIL_MSG = 'License key ghalat hai ya abhi tak kisi shop ke liye issue nahi hui — key dobara check karein (MBA-SAAS- se shuru hoti hai). Masla rahe to jis se key mili hai us se rabta karein.';
+
+function rawTenantInput(req) {
+  const raw = String(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id'] || '').trim().toLowerCase();
+  if (!raw || raw === 'default' || raw === 'null' || raw === 'undefined') return '';
+  return normalizeTenant(raw);
+}
+
+async function findShopByLicenseKey(key) {
+  const clean = String(key || '').trim().toUpperCase();
+  if (!clean) return null;
+  const r = await query(
+    `SELECT domain, client_name, product_code, status, license_key, expires_at FROM saas_domains WHERE UPPER(COALESCE(license_key, '')) = $1 LIMIT 1`,
+    [clean]
+  ).catch(() => ({ rows: [] }));
+  const row = r.rows[0] || null;
+  if (!row || !row.domain) return null;
+  // Fake/legacy layers may ignore the WHERE; never trust a row whose
+  // stored key does not exactly match the presented key.
+  if (String(row.license_key || '').trim().toUpperCase() !== clean) return null;
+  return row;
+}
+
+async function shopDisplayName(domain, fallback = '') {
+  const r = await query(
+    `SELECT shop_name FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
+    [String(domain || '').toLowerCase()]
+  ).catch(() => ({ rows: [] }));
+  return String(r.rows[0]?.shop_name || fallback || '').trim();
+}
+
 function canonicalSaasProduct(code = 'PHM') {
   const c = String(code || 'PHM').toUpperCase().trim();
   if (['SCH', 'SCHOOL', 'MAD', 'MADRASA'].includes(c)) return 'SCH';
@@ -1166,13 +1202,52 @@ app.post('/api/saas/start-trial', signupLimiter.middleware, async (req, res) => 
   }
 });
 
+// 2c. Sirf license key se shop pehchano (domain ki zaroorat nahi).
+// Desktop first-run: client sirf key dale, app shop confirm karwaye.
+app.post('/api/saas/resolve-key', licenseLimiter.middleware, async (req, res) => {
+  try {
+    const key = String(req.body?.key || req.body?.licenseKey || '').trim();
+    const expectedProduct = String(req.body?.productCode || req.query?.product || '').toUpperCase();
+    if (!key) return res.status(400).json({ ok: false, found: false, message: GENERIC_KEY_FAIL_MSG });
+    const row = await findShopByLicenseKey(key);
+    if (!row || row.status === 'revoked') {
+      return res.status(404).json({ ok: false, found: false, message: GENERIC_KEY_FAIL_MSG });
+    }
+    const check = verifySaasLicenseKeyServer(key, row.domain, expectedProduct, row.license_key || '');
+    if (!check.valid) {
+      return res.status(400).json({ ok: false, found: false, message: check.message });
+    }
+    const shopName = await shopDisplayName(row.domain, row.client_name || '');
+    return res.json({
+      ok: true, found: true, domain: row.domain, shopName,
+      productCode: row.product_code || check.productCode || expectedProduct,
+      status: row.status, expiresAt: check.expiresAt ? check.expiresAt.toISOString() : row.expires_at,
+      message: `Shop mil gayi: ${shopName || row.domain}`,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, found: false, message: 'Server par masla aya — thodi der baad dobara koshish karein.' });
+  }
+});
+
 // 3. Activate SaaS Domain via License Key (Propagates to ALL phones & laptops opening that domain!)
 app.post('/api/saas/activate-key', licenseLimiter.middleware, async (req, res) => {
   try {
-    const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
     const key = String(req.body?.key || '').trim();
     const expectedProduct = String(req.body?.productCode || req.query?.product || '').toUpperCase();
-    const clientName = req.body?.clientName || defaultClientNameForProduct(domain, expectedProduct || 'PHM');
+    // Domain optional hai: key se shop auto-pehchan. Domain diya gaya ho
+    // lekin key doosri shop ki ho to key wali shop hi sahi hai — client
+    // ko "key ghalat" keh kar confuse nahi karna (2026-12-28 defect).
+    let domain = rawTenantInput(req);
+    let autoDetected = false;
+    const keyShop = await findShopByLicenseKey(key);
+    if (keyShop && normalizeTenant(keyShop.domain) !== domain) {
+      autoDetected = !!domain;
+      domain = normalizeTenant(keyShop.domain);
+    }
+    if (!domain) {
+      return res.status(400).json({ ok: false, message: GENERIC_KEY_FAIL_MSG });
+    }
+    const clientName = req.body?.clientName || keyShop?.client_name || defaultClientNameForProduct(domain, expectedProduct || 'PHM');
     const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
     const country = String(req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || 'PK').trim().toUpperCase().slice(0, 8);
 
@@ -1231,10 +1306,13 @@ app.post('/api/saas/activate-key', licenseLimiter.middleware, async (req, res) =
 
     const row = updated.rows[0];
     const evalRes = evaluateSaasRow(row);
+    const shopName = await shopDisplayName(domain, row.client_name || '');
     res.json({
       ok: true,
-      message: `Cloud Portal "${domain}" activated until ${evalRes.expiresAt === 'lifetime' ? 'Lifetime' : evalRes.expiresAt} across all devices!`,
+      message: `Shop "${shopName || domain}" activate ho gayi — expiry ${evalRes.expiresAt === 'lifetime' ? 'Lifetime' : evalRes.expiresAt}.`,
       domain,
+      shopName,
+      autoDetected,
       clientName: row.client_name,
       ...evalRes,
     });
@@ -1303,12 +1381,29 @@ function recoveryTokenMethod(domain, token) {
   return '';
 }
 
-const GENERIC_RECOVERY_FAIL_MSG = 'Verification failed. Please check your Cloud License Key or Recovery Key, or request an Email OTP.';
+const GENERIC_RECOVERY_FAIL_MSG = 'Key verify nahi hui — key dobara check karein (License Key MBA-SAAS- se, Recovery Key MBA-REC- se shuru hoti hai). Recovery Key ke sath shop ka domain bhi lazmi hai.';
 
 app.post('/api/saas/verify-recovery', recoveryLimiter.middleware, async (req, res) => {
   try {
-    const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
     const rawKey = String(req.body?.recoveryKey || req.body?.licenseKey || req.body?.key || '').trim();
+    // License key (MBA-SAAS-) se shop auto-pehchan — domain optional.
+    // Recovery key (MBA-REC-) ka hash domain se bandha hai, is liye us ke
+    // sath domain lazmi hai (key se shop dhoondhna mumkin nahi).
+    let domain = rawTenantInput(req);
+    let autoDetected = false;
+    if (/^MBA-SAAS-/i.test(rawKey)) {
+      const keyShop = await findShopByLicenseKey(rawKey);
+      if (keyShop && normalizeTenant(keyShop.domain) !== domain) {
+        autoDetected = !!domain;
+        domain = normalizeTenant(keyShop.domain);
+      }
+    }
+    if (!domain) {
+      const isRec = /^MBA-REC-/i.test(rawKey);
+      return res.status(400).json({ ok: false, verified: false, needsDomain: true, message: isRec
+        ? 'Recovery Key ke sath shop ka domain lazmi hai — Tenant (Shop Domain) me apni shop ka domain likhein (masalan myshop.humraz.mbasofthub.com). License Key hai to domain ki zaroorat nahi, sirf key dal dein.'
+        : GENERIC_KEY_FAIL_MSG });
+    }
     const upperKey = rawKey.toUpperCase();
     const expectedProduct = String(req.body?.productCode || req.query?.product || '').toUpperCase();
     const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
@@ -1353,7 +1448,8 @@ app.post('/api/saas/verify-recovery', recoveryLimiter.middleware, async (req, re
       [row?.product_code || expectedProduct || 'PHM', domain, ipAddr, country, JSON.stringify({ method })]
     ).catch(() => {});
 
-    return res.json({ ok: true, verified: true, domain, method, recoveryToken: signRecoveryToken(domain, method) });
+    const shopName = await shopDisplayName(domain, row?.client_name || '');
+    return res.json({ ok: true, verified: true, domain, shopName, autoDetected, method, recoveryToken: signRecoveryToken(domain, method) });
   } catch (err) {
     return res.status(500).json({ ok: false, verified: false, error: err.message });
   }
@@ -1431,18 +1527,52 @@ app.post('/api/saas/verify-recovery-otp', recoveryLimiter.middleware, async (req
 
 app.post('/api/saas/verify-tenant-login', loginLimiter.middleware, async (req, res) => {
   try {
-    const domain = normalizeTenant(req.body?.domain || '');
+    let domain = rawTenantInput(req);
     const username = String(req.body?.username || '').trim().toLowerCase();
     const rawPassword = String(req.body?.password || '');
     const password = rawPassword.trim();
-    if (!domain || !username || !password) {
-      return res.status(400).json({ ok: false, authenticated: false });
+    const expectedProduct = String(req.body?.productCode || '').toUpperCase();
+    if (!username || !password) {
+      return res.status(400).json({ ok: false, authenticated: false, message: 'Username aur password lazmi hai.' });
     }
-    const r = await query(
-      `SELECT id, admin_user, admin_pass_hash, owner_name, shop_name, phone, email, city FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
-      [domain.toLowerCase()]
-    ).catch(() => ({ rows: [] }));
-    const row = r.rows[0];
+    let row = null;
+    if (domain) {
+      const r = await query(
+        `SELECT id, admin_user, admin_pass_hash, owner_name, shop_name, phone, email, city, demo_domain FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
+        [domain.toLowerCase()]
+      ).catch(() => ({ rows: [] }));
+      row = r.rows[0] || null;
+    } else {
+      // Domain nahi diya: username + password se shop pehchano. Sirf tab
+      // login jab EK hi shop ka password match kare; zyada match hon to
+      // domain mangna lazmi hai (username har shop me 'admin' ho sakta hai).
+      const r = await query(
+        `SELECT id, admin_user, admin_pass_hash, owner_name, shop_name, phone, email, city, demo_domain, product_code FROM mba_demo_requests WHERE LOWER(admin_user) = $1 AND admin_pass_hash <> '' ORDER BY created_at DESC LIMIT 25`,
+        [username]
+      ).catch(() => ({ rows: [] }));
+      const candidates = (r.rows || []).filter((c) => c.demo_domain
+        && String(c.admin_user || '').trim().toLowerCase() === username
+        && (!expectedProduct || isProductCodeCompatible(c.product_code || '', expectedProduct) || canonicalSaasProduct(c.product_code || '') === canonicalSaasProduct(expectedProduct)));
+      const matches = [];
+      const seenDomains = new Set();
+      for (const c of candidates) {
+        const d = normalizeTenant(c.demo_domain);
+        if (seenDomains.has(d)) continue;
+        seenDomains.add(d);
+        if (verifyTenantSecret(d, password, c.admin_pass_hash).ok || verifyTenantSecret(d, rawPassword, c.admin_pass_hash).ok) {
+          matches.push({ row: c, domain: d });
+        }
+      }
+      if (matches.length > 1) {
+        return res.json({ ok: true, authenticated: false, needsDomain: true, message: 'Is username se ek se zyada shops milti hain — Tenant (Shop Domain) me apni shop ka domain bhi likhein (masalan myshop.humraz.mbasofthub.com).' });
+      }
+      if (matches.length === 1) {
+        row = matches[0].row;
+        domain = matches[0].domain;
+      } else {
+        return res.json({ ok: true, authenticated: false, hasCloudAccount: false, message: 'Username ya password ghalat hai. Password bhool gaye hain to Recovery Key se reset karein, ya Tenant (Shop Domain) likh kar dobara koshish karein.' });
+      }
+    }
     if (!row || !row.admin_pass_hash) {
       return res.json({ ok: true, authenticated: false, hasCloudAccount: false, message: 'Ye shop/tenant nahi mila — tenant ka naam check karein (masalan myshop.humraz.mbasofthub.com).' });
     }
@@ -1466,6 +1596,7 @@ app.post('/api/saas/verify-tenant-login', loginLimiter.middleware, async (req, r
         hasCloudAccount: true,
         tenantToken,
         token: tenantToken,
+        domain,
         adminUser: row.admin_user || 'admin',
         ownerName: row.owner_name || 'Administrator',
         shopName: row.shop_name || '',
