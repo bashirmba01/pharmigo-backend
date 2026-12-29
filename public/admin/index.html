@@ -599,6 +599,7 @@
         <option value="HOT">Hotel ERP (HOT)</option>
         <option value="SHP">Shoppigo Cloud (SHP)</option>
         <option value="RICE">Humraz Rice (RICE)</option>
+              <option value="GHAR">Ghar Kharcha — Family (GHAR)</option>
         <option value="CHK">Atta Chakki (CHK)</option>
         <option value="BAG">BagPrint (BAG)</option>
         <option value="PAI">PaighamStudio (PAI)</option>
@@ -1051,6 +1052,7 @@
               <option value="RES">Restaurant / Hotel ERP (RES/HOS)</option>
               <option value="SHP">Shopigo / BagPrint (SHP)</option>
               <option value="RICE">Humraz Rice (RICE)</option>
+              <option value="GHAR">Ghar Kharcha — Family (GHAR)</option>
             </select>
           </div>
 
@@ -1593,6 +1595,7 @@
             <option value="RES">Restaurant / Hotel ERP (RES)</option>
             <option value="SHP">Shopigo / BagPrint (SHP)</option>
             <option value="RICE">Humraz Rice (RICE)</option>
+              <option value="GHAR">Ghar Kharcha — Family (GHAR)</option>
             <option value="ALL">Universal All SaaS (ALL)</option>
           </select>
         </div>
@@ -2267,7 +2270,8 @@
         if (['PHARMIGO'].includes(up)) return 'PHM';
         if (['SHOPIGO'].includes(up)) return 'SHP';
         if (['HUMRAZ'].includes(up)) return 'RICE';
-        return ['PHM', 'SCH', 'MAD', 'RES', 'SHP', 'RICE', 'ALL'].includes(up) ? up : 'PHM';
+        if (['GHAR_KHARCHA'].includes(up)) return 'GHAR';
+        return ['PHM', 'SCH', 'MAD', 'RES', 'SHP', 'RICE', 'GHAR', 'ALL'].includes(up) ? up : 'PHM';
       };
       const openSaasModal = (prefill = {}) => {
         document.getElementById('formSaas').reset();
