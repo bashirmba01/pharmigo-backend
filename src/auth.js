@@ -149,7 +149,7 @@ export function buildSaasLicenseKey({ productCode, expiresAt, maxBranches = 10, 
   return `MBA-SAAS-${String(productCode).toUpperCase()}-${expHex}-${limitsHex}-${domainHash8}-${sig}`;
 }
 
-const ALLOWED_PRODUCTS = new Set(['PHM', 'PHARMIGO', 'SCH', 'MAD', 'SCHOOL', 'RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY', 'SHP', 'SHOPIGO', 'RICE', 'HUMRAZ', 'CHK', 'GAR', 'GRO', 'RET', 'SRV', 'BAG', 'PAI', 'ALL']);
+const ALLOWED_PRODUCTS = new Set(['PHM', 'PHARMIGO', 'SCH', 'MAD', 'SCHOOL', 'RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY', 'SHP', 'SHOPIGO', 'RICE', 'HUMRAZ', 'GHAR', 'GHAR_KHARCHA', 'CHK', 'GAR', 'GRO', 'RET', 'SRV', 'BAG', 'PAI', 'ALL']);
 
 export function isProductCodeCompatible(keyProductCode, expectedProduct) {
   const k = String(keyProductCode || '').toUpperCase();
@@ -161,6 +161,7 @@ export function isProductCodeCompatible(keyProductCode, expectedProduct) {
     new Set(['HOS', 'HOT', 'RES', 'RESTAURANT', 'HOSPITALITY']),
     new Set(['SHP', 'SHOPIGO']),
     new Set(['RICE', 'HUMRAZ']),
+    new Set(['GHAR', 'GHAR_KHARCHA']),
   ];
   for (const g of groups) if (g.has(e)) return g.has(k);
   return k === e;
