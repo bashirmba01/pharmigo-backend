@@ -223,6 +223,7 @@ const ERP_PORTAL_HOSTS = {
   RES: 'restaurant.mbasofthub.com',
   SHP: 'shopigo.mbasofthub.com',
   RICE: 'humraz.mbasofthub.com',
+  GHAR: 'ghar.mbasofthub.com',
 };
 
 // Retired portal bases whose existing tenants must still resolve. Signup
@@ -397,6 +398,9 @@ export function mountAnalyticsAndDemoRoutes(app, deps) {
     try {
       const body = req.body || {};
       const productCode = canonicalSaasProduct(body.productCode || body.product || 'PHM');
+      if (productCode === 'GHAR') {
+        return res.status(403).json({ ok: false, code: 'PRIVATE_PRODUCT', error: 'Ghar Kharcha private family software hai — account sirf admin banata hai, public signup/trial nahi hai.' });
+      }
       const portalHost = ERP_PORTAL_HOSTS[productCode] || ERP_PORTAL_HOSTS.PHM;
       const ownerName = String(body.ownerName || body.name || '').trim().slice(0, 100);
       const shopName = String(body.shopName || body.businessName || '').trim().slice(0, 120);

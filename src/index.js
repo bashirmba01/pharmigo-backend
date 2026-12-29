@@ -141,6 +141,7 @@ function defaultClientNameForProduct(domain, productCode = 'PHM') {
   if (code === 'RES' || code === 'HOS' || code === 'HOT' || code === 'RESTAURANT' || code === 'HOSPITALITY') return `${prefix} Hotel & Restaurant`;
   if (code === 'SHP' || code === 'SHOPIGO') return `${prefix} Store`;
   if (code === 'RICE' || code === 'HUMRAZ') return `${prefix} Rice Commission`;
+  if (code === 'GHAR' || code === 'GHAR_KHARCHA') return `${prefix} Family`;
   if (code === 'BAG') return `${prefix} BagPrint Unit`;
   if (code === 'CHK') return `${prefix} Flour Mill`;
   if (code === 'PAI') return `${prefix} Paigham Studio`;
@@ -156,11 +157,13 @@ function isProductCodeCompatible(keyProductCode, expectedProduct) {
   const hosCodes = new Set(['HOS', 'HOT', 'RES', 'RESTAURANT', 'HOSPITALITY']);
   const shpCodes = new Set(['SHP', 'SHOPIGO']);
   const riceCodes = new Set(['RICE', 'HUMRAZ']);
+  const gharCodes = new Set(['GHAR', 'GHAR_KHARCHA']);
   if (schoolCodes.has(e)) return schoolCodes.has(k);
   if (pharmCodes.has(e)) return pharmCodes.has(k);
   if (hosCodes.has(e)) return hosCodes.has(k);
   if (shpCodes.has(e)) return shpCodes.has(k);
   if (riceCodes.has(e)) return riceCodes.has(k);
+  if (gharCodes.has(e)) return gharCodes.has(k);
   return k === e;
 }
 
@@ -210,6 +213,7 @@ function canonicalSaasProduct(code = 'PHM') {
   if (['RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY'].includes(c)) return 'RES';
   if (['SHP', 'SHOPIGO', 'BAG', 'CHK', 'RETAIL', 'GROCERY'].includes(c)) return 'SHP';
   if (['RICE', 'HUMRAZ', 'RICE_COMMISSION', 'AARHTI'].includes(c)) return 'RICE';
+  if (['GHAR', 'GHAR_KHARCHA', 'FAMILY'].includes(c)) return 'GHAR';
   return 'PHM';
 }
 
@@ -1034,6 +1038,9 @@ app.post('/api/saas/start-trial', signupLimiter.middleware, async (req, res) => 
     const domain = normalizeTenant(req.body?.domain || req.query?.tenant || req.headers['x-tenant-id']);
     const productCode = String(req.body?.productCode || req.query?.product || 'PHM').toUpperCase();
     const canonProd = canonicalSaasProduct(productCode);
+    if (canonProd === 'GHAR') {
+      return res.status(403).json({ ok: false, code: 'PRIVATE_PRODUCT', approvalRequired: true, trialGranted: false, message: 'Ghar Kharcha private family software hai — account sirf admin banata hai, public trial nahi hai.' });
+    }
     const clientName = req.body?.clientName || defaultClientNameForProduct(domain, productCode);
     const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64) || '0.0.0.0';
     const userAgent = String(req.headers['user-agent'] || '').slice(0, 200);
@@ -3852,6 +3859,82 @@ app.post('/api/rice/sync-batch', requireTenant(riceTenantFromReq), async (req, r
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+
+// ─────────────────────────────────────────────────────────────
+// 17. GHAR KHARCHA (PRIVATE FAMILY EXPENSE) CLOUD SYNC APIS
+// ─────────────────────────────────────────────────────────────
+// Private product: no public signup/trial (demo-request + start-trial
+// reject GHAR); the tenant is minted only from the admin panel
+// (Approve / Issue SaaS Key, product GHAR, duration 999 = lifetime),
+// domain <slug>.ghar.mbasofthub.com. Same tenant-token sync contract
+// as RICE; data in ghar_sync_store, credentials stripped (bhai PINs
+// sync only as pinHash).
+const GHAR_PORTAL_HOST = 'ghar.mbasofthub.com';
+const gharTenantFromReq = (req) =>
+  req.query?.tenant || req.query?.tenant_id || req.query?.domain ||
+  req.headers['x-tenant-id'] || req.headers['x-tenant-domain'] ||
+  req.body?.tenant_id || GHAR_PORTAL_HOST;
+
+async function writeGharTables(tenantId, entries) {
+  const updatedTables = [];
+  for (const [rawKey, rawVal] of entries) {
+    const tblKey = String(rawKey || '').trim().slice(0, 64);
+    if (!tblKey) continue;
+    const tblVal = rawVal === null || rawVal === undefined ? null : stripCredentials(rawVal);
+    if (tblVal === null) {
+      await query(`DELETE FROM ghar_sync_store WHERE tenant_id = $1 AND table_key = $2`, [tenantId, tblKey]);
+    } else {
+      await query(
+        `INSERT INTO ghar_sync_store (tenant_id, table_key, data, updated_at)
+         VALUES ($1, $2, $3::jsonb, now())
+         ON CONFLICT (tenant_id, table_key) DO UPDATE SET
+           data = EXCLUDED.data,
+           updated_at = now()`,
+        [tenantId, tblKey, JSON.stringify(tblVal)]
+      );
+    }
+    updatedTables.push(tblKey);
+  }
+  return updatedTables;
+}
+
+app.get('/api/ghar/sync', requireTenant(gharTenantFromReq), async (req, res) => {
+  try {
+    const tenantId = req.tenantDomain;
+    const storeRes = await query(
+      `SELECT table_key, data, updated_at FROM ghar_sync_store WHERE tenant_id = $1`,
+      [tenantId]
+    ).catch(() => ({ rows: [] }));
+    const data = {};
+    let latestUpdate = null;
+    for (const row of storeRes.rows || []) {
+      if (row.table_key && row.data !== undefined) data[row.table_key] = stripCredentials(row.data);
+      if (!latestUpdate || (row.updated_at && new Date(row.updated_at) > new Date(latestUpdate))) latestUpdate = row.updated_at;
+    }
+    res.json({ ok: true, tenantId, productCode: 'GHAR', server_time: new Date().toISOString(), updated_at: latestUpdate, data, tables: data });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/ghar/update', requireTenant(gharTenantFromReq), async (req, res) => {
+  try {
+    const tenantId = req.tenantDomain;
+    const entries = riceTableEntries(req.body || {});
+    if (!entries.length) return res.status(400).json({ ok: false, error: 'table or tables object is required' });
+    const updatedTables = await writeGharTables(tenantId, entries);
+    res.json({ ok: true, tenantId, productCode: 'GHAR', updatedTables });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/ghar/sync-batch', requireTenant(gharTenantFromReq), async (req, res) => {
+  try {
+    const tenantId = req.tenantDomain;
+    const entries = riceTableEntries(req.body || {});
+    if (!entries.length) return res.status(400).json({ ok: false, error: 'tables object is required' });
+    const updatedTables = await writeGharTables(tenantId, entries);
+    res.json({ ok: true, tenantId, productCode: 'GHAR', synced: { tables: updatedTables.length }, updatedTables });
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // ─────────────────────────────────────────────────────────────
