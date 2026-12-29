@@ -686,6 +686,18 @@ export async function initSchema() {
     )
   `);
 
+  // --- Ghar Kharcha (private family expense) Cloud Sync Store ---
+  await query(`
+    CREATE TABLE IF NOT EXISTS ghar_sync_store (
+      id serial PRIMARY KEY,
+      tenant_id text NOT NULL DEFAULT 'ghar.mbasofthub.com',
+      table_key text NOT NULL,
+      data jsonb,
+      updated_at timestamptz DEFAULT now(),
+      UNIQUE(tenant_id, table_key)
+    )
+  `);
+
   // --- Cloud SaaS Domain Registry & Subscription Control Table ---
   await query(`
     CREATE TABLE IF NOT EXISTS saas_domains (
