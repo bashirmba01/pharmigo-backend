@@ -1251,6 +1251,17 @@ app.post('/api/saas/activate-key', licenseLimiter.middleware, async (req, res) =
       autoDetected = !!domain;
       domain = normalizeTenant(keyShop.domain);
     }
+    // Purana bare-slug tenant ("javedmirza"): poora domain banao aur
+    // record migrate karo taake token/sync ek hi domain par hon —
+    // client ko tenant dobara banana na pare.
+    if (domain && !domain.includes('.')) {
+      const bare = domain;
+      domain = expandSaasDomain(bare, keyShop?.product_code || expectedProduct || 'PHM');
+      await query(`UPDATE saas_domains SET domain = $2, updated_at = now() WHERE LOWER(domain) = $1
+                     AND NOT EXISTS (SELECT 1 FROM saas_domains WHERE LOWER(domain) = $2)`, [bare, domain]).catch(() => {});
+      await query(`UPDATE mba_demo_requests SET demo_domain = $2 WHERE LOWER(demo_domain) = $1`, [bare, domain]).catch(() => {});
+      await query(`UPDATE ghar_sync_store SET tenant_id = $2 WHERE LOWER(tenant_id) = $1`, [bare, domain]).catch(() => {});
+    }
     if (!domain) {
       return res.status(400).json({ ok: false, message: GENERIC_KEY_FAIL_MSG });
     }
