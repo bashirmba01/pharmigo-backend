@@ -151,6 +151,26 @@ export function buildSaasLicenseKey({ productCode, expiresAt, maxBranches = 10, 
 
 const ALLOWED_PRODUCTS = new Set(['PHM', 'PHARMIGO', 'SCH', 'MAD', 'SCHOOL', 'RES', 'HOS', 'HOT', 'RESTAURANT', 'HOSPITALITY', 'SHP', 'SHOPIGO', 'RICE', 'HUMRAZ', 'GHAR', 'GHAR_KHARCHA', 'CHK', 'GAR', 'GRO', 'RET', 'SRV', 'BAG', 'PAI', 'ALL']);
 
+// Portal host per product — bare slug ("javedmirza") ko poora tenant
+// domain banana. 2026-12-29 defect: admin ne slug likha, backend ne usi
+// ko domain save kar diya, Portal URL "https://javedmirza" ban gaya.
+export const SAAS_PORTAL_HOSTS = {
+  PHM: 'pharmigo.mbasofthub.com', PHARMIGO: 'pharmigo.mbasofthub.com',
+  SCH: 'school.mbasofthub.com', MAD: 'school.mbasofthub.com', SCHOOL: 'school.mbasofthub.com',
+  RES: 'restaurant.mbasofthub.com', RESTAURANT: 'restaurant.mbasofthub.com',
+  SHP: 'shopigo.mbasofthub.com', SHOPIGO: 'shopigo.mbasofthub.com',
+  RICE: 'humraz.mbasofthub.com', HUMRAZ: 'humraz.mbasofthub.com',
+  GHAR: 'ghar.mbasofthub.com', GHAR_KHARCHA: 'ghar.mbasofthub.com',
+};
+export function expandSaasDomain(raw, productCode = 'PHM') {
+  let clean = String(raw || '').trim().toLowerCase()
+    .replace(/^https?:\/\//, '').split('/')[0].split('?')[0].split(':')[0].trim();
+  if (!clean) return '';
+  if (clean.includes('.')) return clean;
+  const host = SAAS_PORTAL_HOSTS[String(productCode || 'PHM').toUpperCase()] || SAAS_PORTAL_HOSTS.PHM;
+  return `${clean}.${host}`;
+}
+
 export function isProductCodeCompatible(keyProductCode, expectedProduct) {
   const k = String(keyProductCode || '').toUpperCase();
   const e = String(expectedProduct || '').toUpperCase();
