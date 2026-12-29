@@ -1582,7 +1582,7 @@
       <h1 id="saasTitle" class="dlg-title">Approve / Issue Cloud SaaS Domain Key</h1>
       <div class="field">
         <label for="saasDomain">Tenant Domain / Portal Host</label>
-        <input id="saasDomain" required class="mono" placeholder="e.g. school.mbasofthub.com or instisedu.mbasofthub.com" />
+        <input id="saasDomain" required class="mono" placeholder="sirf naam bhi chalega: javedmirza (suffix khud lag jayega)" />
         <div id="saasHashPreview" class="kpi-sub mono" style="margin-top:3px">Normalized: — · Domain Hash8: —</div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
@@ -1630,6 +1630,10 @@
             <option value="USDT BEP20">USDT (BEP20)</option>
           </select>
         </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="field"><label for="saasCloudUser">Cloud Login Username (app sync ke liye)</label><input id="saasCloudUser" placeholder="e.g. javedmirza" autocomplete="off" /></div>
+        <div class="field"><label for="saasCloudPass">Cloud Login Password (8+ chars)</label><input id="saasCloudPass" type="password" placeholder="client ko yehi password dena hai" autocomplete="new-password" /></div>
       </div>
       <div class="field"><label for="saasNotes">Admin Notes (optional)</label><input id="saasNotes" placeholder="Payment ref / approval note" /></div>
       <div class="dlg-actions">
@@ -2914,7 +2918,7 @@
           await refreshAll();
           showToast(res.message || 'SaaS portal updated.');
           if (showModal && res && res.licenseKey) {
-            const dom = payload.domain || (res.record && res.record.domain) || '';
+            const dom = (res.record && res.record.domain) || res.portalUrl?.replace(/^https?:\/\//, '') || payload.domain || '';
             const prod = (payload.productCode || (res.record && res.record.product_code) || 'PHM').toUpperCase();
             const expStr = (res.record && res.record.expiresAt) || 'Active';
             showGeneratedKeyModal({
@@ -3975,6 +3979,8 @@
           amountUsd: Number(document.getElementById('saasUsd').value || 0),
           paymentMethod: document.getElementById('saasMethod').value,
           notes: document.getElementById('saasNotes').value.trim(),
+          adminUsername: document.getElementById('saasCloudUser').value.trim(),
+          adminPassword: document.getElementById('saasCloudPass').value,
         };
         dlgSaas.close();
         await doSaasAction(payload, !isTrialChoice);
