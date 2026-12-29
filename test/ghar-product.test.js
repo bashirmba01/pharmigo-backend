@@ -44,3 +44,26 @@ test('GHAR sync endpoints + private signup block mojood hain', () => {
   const admin = fs.readFileSync(new URL('../public/admin/index.html', import.meta.url), 'utf8');
   assert.match(admin, /value="GHAR"/);
 });
+
+test('expandSaasDomain: bare slug poora domain banta hai har product par', async () => {
+  const { expandSaasDomain } = await import('../src/auth.js');
+  assert.equal(expandSaasDomain('javedmirza', 'GHAR'), 'javedmirza.ghar.mbasofthub.com');
+  assert.equal(expandSaasDomain('https://javedmirza', 'GHAR'), 'javedmirza.ghar.mbasofthub.com');
+  assert.equal(expandSaasDomain('myshop', 'RICE'), 'myshop.humraz.mbasofthub.com');
+  assert.equal(expandSaasDomain('myshop', 'SCH'), 'myshop.school.mbasofthub.com');
+  assert.equal(expandSaasDomain('already.full.domain.com', 'GHAR'), 'already.full.domain.com');
+  assert.equal(expandSaasDomain('', 'GHAR'), '');
+});
+
+test('admin cloud login + bare-slug migration + key tenantToken mojood hain', () => {
+  const idx = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  assert.match(idx, /expandSaasDomain\(rawDomain, productCode\)/);
+  assert.match(idx, /ensureCloudLogin/);
+  assert.match(idx, /adminUsername/);
+  assert.match(idx, /UPDATE saas_domains SET domain = \$2/);
+  assert.match(idx, /tenantToken,/);
+  const admin = fs.readFileSync(new URL('../public/admin/index.html', import.meta.url), 'utf8');
+  assert.match(admin, /saasCloudUser/);
+  assert.match(admin, /saasCloudPass/);
+  assert.match(admin, /res\.portalUrl/);
+});
