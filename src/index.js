@@ -21,7 +21,7 @@ import { DESKTOP_APP_ORIGINS, cleanHardwareId, checkAndBindLicenseHardware, chec
 import { sendOtpEmail, validateResendConfig, logResendBootStatus } from './otpMail.js';
 import {
   resolveJwtSecret, timingSafeEqualStr, createRateLimiter,
-  hashTenantSecret, verifyTenantSecret, stripCredentials,
+  hashTenantSecret, verifyTenantSecret, stripCredentials, expandSaasDomain,
   computeDomainHash8 as computeDomainHash8Auth, computeSaasSignature as computeSaasSignatureAuth,
   buildSaasLicenseKey, verifySaasLicenseKey, saasSalt, LEGACY_SAAS_SALT,
   createTenantAuth, auditLog, hashOtp, refreshTenantToken,
@@ -1314,6 +1314,13 @@ app.post('/api/saas/activate-key', licenseLimiter.middleware, async (req, res) =
     const row = updated.rows[0];
     const evalRes = evaluateSaasRow(row);
     const shopName = await shopDisplayName(domain, row.client_name || '');
+    // Key hi saboot hai — cloud sync ke liye tenant token bhi do taake
+    // app Settings me sirf Cloud Key dal kar jur jaye (username/password
+    // na bhi set ho to kaam chale).
+    const tenantToken = jwt.sign(
+      { purpose: 'tenant_session', domain, tenant: domain, user: 'admin', role: 'admin' },
+      JWT_SECRET, { expiresIn: '30d' }
+    );
     res.json({
       ok: true,
       message: `Shop "${shopName || domain}" activate ho gayi — expiry ${evalRes.expiresAt === 'lifetime' ? 'Lifetime' : evalRes.expiresAt}.`,
@@ -1321,6 +1328,9 @@ app.post('/api/saas/activate-key', licenseLimiter.middleware, async (req, res) =
       shopName,
       autoDetected,
       clientName: row.client_name,
+      tenantToken,
+      token: tenantToken,
+      portalUrl: `https://${domain}`,
       ...evalRes,
     });
   } catch (err) {
@@ -1544,11 +1554,16 @@ app.post('/api/saas/verify-tenant-login', loginLimiter.middleware, async (req, r
     }
     let row = null;
     if (domain) {
+      // Bare slug ("javedmirza") bhi chale: slug ya slug.<portal> dono dekho.
+      const slug = domain.toLowerCase().split('.')[0];
       const r = await query(
-        `SELECT id, admin_user, admin_pass_hash, owner_name, shop_name, phone, email, city, demo_domain FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1`,
-        [domain.toLowerCase()]
+        `SELECT id, admin_user, admin_pass_hash, owner_name, shop_name, phone, email, city, demo_domain, product_code FROM mba_demo_requests
+          WHERE LOWER(demo_domain) = $1 OR LOWER(demo_domain) LIKE $2
+          ORDER BY (LOWER(demo_domain) = $1) DESC, created_at DESC LIMIT 1`,
+        [domain.toLowerCase(), `${slug}.%`]
       ).catch(() => ({ rows: [] }));
       row = r.rows[0] || null;
+      if (row?.demo_domain) domain = expandSaasDomain(row.demo_domain, row.product_code || expectedProduct || 'PHM') || domain;
     } else {
       // Domain nahi diya: username + password se shop pehchano. Sirf tab
       // login jab EK hi shop ka password match kare; zyada match hon to
@@ -2241,7 +2256,7 @@ app.post('/api/saas/admin/ip-trial/action', async (req, res) => {
 
 // Shared SaaS domain trial / license key / revocation helpers (used by /api/saas/admin/update & demo requests)
 async function revokeSaasDomainRecord({ domain: rawDomain, clientName = '', productCode = 'PHM', notes = '', ipAddr = '' }) {
-  const domain = normalizeTenant(rawDomain);
+  const domain = expandSaasDomain(rawDomain, productCode) || normalizeTenant(rawDomain);
   const cleanProd = String(productCode || 'PHM').toUpperCase();
   const r = await query(
     `INSERT INTO saas_domains (domain, client_name, product_code, status, notes, updated_at)
@@ -2258,7 +2273,7 @@ async function revokeSaasDomainRecord({ domain: rawDomain, clientName = '', prod
 }
 
 async function approveSaasDomainTrial({ domain: rawDomain, clientName = '', productCode = 'PHM', branches = 50, counters = 20, notes = '', ipAddr = '' }) {
-  const domain = normalizeTenant(rawDomain);
+  const domain = expandSaasDomain(rawDomain, productCode) || normalizeTenant(rawDomain);
   const cleanProd = String(productCode || 'PHM').toUpperCase();
   const expDate = new Date(Date.now() + 30 * 86400 * 1000);
   const br = parseInt(branches, 10) || 50;
@@ -2310,7 +2325,7 @@ async function issueSaasDomainKey({
   notes = '',
   ipAddr = '',
 }) {
-  const domain = normalizeTenant(rawDomain);
+  const domain = expandSaasDomain(rawDomain, productCode) || normalizeTenant(rawDomain);
   const cleanProd = String(productCode || 'PHM').toUpperCase();
   let expHex = 'FFFF';
   let expiresAt = new Date('2099-12-31T23:59:59Z');
@@ -2401,8 +2416,47 @@ app.post('/api/saas/admin/update', async (req, res) => {
       paymentMethod = 'JazzCash',
       notes = '',
     } = req.body || {};
-    const domain = normalizeTenant(rawDomain);
+    const domain = expandSaasDomain(rawDomain, productCode);
     if (!domain) return res.status(400).json({ ok: false, error: 'domain is required' });
+    // Purana bare-slug tenant (masalan "javedmirza" bina suffix save ho
+    // gaya tha) usi record ko poore domain par migrate karo — dobara
+    // banana na pare, key/data wahi rahe.
+    const bareSlug = String(rawDomain || '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+    if (bareSlug && !bareSlug.includes('.') && bareSlug !== domain) {
+      await query(`UPDATE saas_domains SET domain = $2, updated_at = now() WHERE LOWER(domain) = $1
+                     AND NOT EXISTS (SELECT 1 FROM saas_domains WHERE LOWER(domain) = $2)`, [bareSlug, domain]).catch(() => {});
+      await query(`UPDATE mba_demo_requests SET demo_domain = $2 WHERE LOWER(demo_domain) = $1`, [bareSlug, domain]).catch(() => {});
+      await query(`UPDATE ghar_sync_store SET tenant_id = $2 WHERE LOWER(tenant_id) = $1`, [bareSlug, domain]).catch(() => {});
+    }
+    // Cloud login (username/password) — admin dialog se set ho to tenant
+    // login record banao/update karo, warna verify-tenant-login kabhi
+    // kaam nahi karta (GHAR private hai, public signup se user banta hi
+    // nahi tha — 2026-12-29 defect).
+    const cloudUser = String(req.body?.adminUsername || '').trim().toLowerCase().slice(0, 40);
+    const cloudPass = String(req.body?.adminPassword || '');
+    if (cloudPass && cloudPass.length < 8) {
+      return res.status(400).json({ ok: false, error: 'Cloud password kam az kam 8 characters ka rakhein.' });
+    }
+    const ensureCloudLogin = async () => {
+      if (!cloudUser || !cloudPass) return false;
+      const hash = hashTenantSecret(domain, cloudPass.trim());
+      const upd = await query(
+        `UPDATE mba_demo_requests SET admin_user = $2, admin_pass_hash = $3, product_code = $4, status = 'approved', updated_at = now()
+          WHERE id = (SELECT id FROM mba_demo_requests WHERE LOWER(demo_domain) = $1 ORDER BY created_at DESC LIMIT 1)
+          RETURNING id`,
+        [domain, cloudUser, hash, canonicalSaasProduct(productCode)]
+      ).catch(() => ({ rows: [] }));
+      if (!upd.rows.length) {
+        await query(
+          `INSERT INTO mba_demo_requests (request_code, product_code, owner_name, shop_name, shop_slug, demo_domain, demo_url, admin_user, admin_pass_hash, status)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'approved')`,
+          [`REQ-${canonicalSaasProduct(productCode)}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+           canonicalSaasProduct(productCode), clientName || '', clientName || defaultClientNameForProduct(domain, productCode),
+           domain.split('.')[0], domain, `https://${domain}`, cloudUser, hash]
+        ).catch(() => {});
+      }
+      return true;
+    };
     const ipAddr = String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64);
 
     if (action === 'revoke') {
@@ -2415,10 +2469,13 @@ app.post('/api/saas/admin/update', async (req, res) => {
     }
 
     if (action === 'approve_trial') {
-      return res.json(await approveSaasDomainTrial({ domain, clientName, productCode, branches, counters, notes, ipAddr }));
+      const out = await approveSaasDomainTrial({ domain, clientName, productCode, branches, counters, notes, ipAddr });
+      out.cloudLoginSet = await ensureCloudLogin();
+      out.portalUrl = `https://${domain}`;
+      return res.json(out);
     }
 
-    return res.json(await issueSaasDomainKey({
+    const issued = await issueSaasDomainKey({
       domain,
       clientName,
       productCode,
@@ -2432,7 +2489,10 @@ app.post('/api/saas/admin/update', async (req, res) => {
       paymentMethod,
       notes,
       ipAddr,
-    }));
+    });
+    issued.cloudLoginSet = await ensureCloudLogin();
+    issued.portalUrl = `https://${domain}`;
+    return res.json(issued);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
